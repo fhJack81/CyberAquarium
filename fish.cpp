@@ -1,0 +1,1490 @@
+// ================= 鱼缸场景与鱼群模拟实现 =================
+#include "fish.h"
+#include "app.h"
+#include "display.h"
+#include "motion.h"
+#include <math.h>
+
+// ---------------- 内部常量 ----------------
+#define MAX_PELLETS 7   // 同屏鱼食上限
+#define MAX_EGGS 3       // 同屏鱼卵上限
+#define BUBBLE_COUNT 12  // 气泡数量（C3 性能有限，控制粒子数量）
+
+#define FISH_MIN_LEN 8.0f       // 刚孵化幼鱼体长（像素）
+#define FISH_MIN_BODY 15.0f     // 体型上限最小基准
+#define GROW_FULL_SEC 4800.0f    // 生长速度=5 时从幼鱼长到上限所需秒数
+#define BREED_INTERVAL_SEC 90.0f // 自动繁殖间隔（秒）
+
+// 鱼的配色色相（HSV 的 H，0~359）：紫、粉、橙金、蓝、青、紫红等，橙色系渲染为天使鱼造型
+static const uint16_t kFishHues[8] = {280, 330, 38, 195, 48, 305, 175, 25};
+
+// 单条鱼运行期数据
+struct Fish {
+  bool active;
+  uint16_t id;
+  float x, y;          // 中心坐标
+  float vx, vy;        // 速度（像素/秒）
+  float size;          // 体长（像素）
+  int8_t dir;          // 当前朝向：1 向右，-1 向左（由 scaleX 符号决定）
+  int8_t wantDir;      // 期望朝向（转身动画的目标方向）
+  float scaleX;        // 转身横向压缩系数：+1 右侧 / 0 正对或背对 / -1 左侧
+  float pitch;         // 俯仰角（弧度）：上下游动时鱼头抬头或低头
+  float homeY;         // 固定的垂直活动带中心，错开鱼群分布
+  uint16_t hue;        // 主色相
+  float fullness;      // 饱食度 0~100
+  float phase;         // 尾巴摆动相位
+  float targetX, targetY; // 随机游动目标
+  float retargetIn;    // 距离重新选目标的时间
+  int8_t seekPellet;   // 正在抢的鱼食下标，-1 表示无
+};
+
+static Fish s_fish[MAX_FISH];
+
+// 鱼食
+struct Pellet {
+  bool active;
+  float x, y, vx, vy;
+  float age;
+  bool settled;      // 是否已沉底
+  float settleAge;   // 沉底后经过的时间
+};
+static Pellet s_pellets[MAX_PELLETS];
+
+// 鱼卵
+struct Egg {
+  bool active;
+  float x, y;
+  float remain;  // 剩余孵化秒数
+  float total;   // 总孵化时间（用于显示进度）
+};
+static Egg s_eggs[MAX_EGGS];
+
+// 气泡
+struct Bubble {
+  float x, y, r, speed, phase;
+};
+static Bubble s_bubbles[BUBBLE_COUNT];
+
+static float s_water = 100.0f;   // 水质 0~100
+static float s_time = 0.0f;      // 场景累计时间
+static float s_breedTimer = 0.0f;
+static float s_cullTimer = 0.0f;
+static uint16_t s_nextId = 1;
+
+// 水草预计算相关（在 fishInit 中构建一次，渲染时不再做 sinf 与随机数计算）
+static void initSinLut();
+static void buildPlants();
+
+// 区间随机浮点数
+static inline float frand(float lo, float hi) {
+  return lo + (hi - lo) * ((float)random(10000) / 10000.0f);
+}
+
+// 快速四舍五入取整（避免逐像素调用 lroundf 库函数）
+static inline int iround(float v) {
+  return (int)(v + (v >= 0.0f ? 0.5f : -0.5f));
+}
+
+// 归一化色相到 0~359
+static inline uint16_t normHue(int h) {
+  h %= 360;
+  if (h < 0) h += 360;
+  return (uint16_t)h;
+}
+
+/**
+ * 当前体型上限（像素）：maxSize 1~10 -> 约 17~32 像素（较之前再减半）
+ */
+uint8_t fishMaxBodyPx() { return (uint8_t)(FISH_MIN_BODY + settings.maxSize * (5.0f / 3.0f)); }
+
+/**
+ * 初始化一个气泡
+ */
+static void initBubble(Bubble& b, bool anywhere) {
+  b.x = frand(8, SCREEN_W - 8);
+  b.y = anywhere ? frand(20, 210) : (float)(SCREEN_H + random(0, 10));
+  b.r = frand(1.8f, 5.0f);
+  b.speed = frand(8.0f, 22.0f);
+  b.phase = frand(0.0f, 6.28f);
+}
+
+/**
+ * 在指定位置生成一条鱼（找一个空闲槽位）
+ */
+static bool spawnFishAt(float x, float y, float size) {
+  for (int i = 0; i < MAX_FISH; i++) {
+    Fish& f = s_fish[i];
+    if (f.active) continue;
+    memset(&f, 0, sizeof(f));
+    f.active = true;
+    f.id = s_nextId++;
+    f.x = x;
+    f.y = y;
+    f.vx = frand(-12, 12);
+    f.vy = frand(-6, 6);
+    f.size = size;
+    int8_t d0 = (random(0, 2) == 0) ? 1 : -1;
+    f.dir = d0;
+    f.wantDir = d0;
+    f.scaleX = (float)d0;
+    f.pitch = 0.0f;
+    f.homeY = 36.0f + (float)((i * 53) % 142);  // 每条鱼固定在不同高度带活动
+    f.hue = normHue((int)kFishHues[i % 8] + (int)random(-12, 13));
+    f.fullness = frand(55, 85);
+    f.phase = frand(0, 6.28f);
+    f.targetX = frand(30, SCREEN_W - 30);
+    f.targetY = frand(40, 180);
+    f.retargetIn = frand(1.0f, 3.5f);
+    f.seekPellet = -1;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 判断鱼是否成年（体长达到上限的 68%）
+ */
+static bool fishIsMature(const Fish& f) {
+  return f.size >= (float)fishMaxBodyPx() * 0.68f;
+}
+
+/**
+ * 统计当前活跃鱼数量
+ */
+uint8_t fishCount() {
+  uint8_t n = 0;
+  for (int i = 0; i < MAX_FISH; i++) {
+    if (s_fish[i].active) n++;
+  }
+  return n;
+}
+
+/**
+ * 统计成年鱼数量
+ */
+uint8_t fishMatureCount() {
+  uint8_t n = 0;
+  for (int i = 0; i < MAX_FISH; i++) {
+    if (s_fish[i].active && fishIsMature(s_fish[i])) n++;
+  }
+  return n;
+}
+
+/**
+ * 统计鱼卵数量
+ */
+uint8_t fishEggCount() {
+  uint8_t n = 0;
+  for (int i = 0; i < MAX_EGGS; i++) {
+    if (s_eggs[i].active) n++;
+  }
+  return n;
+}
+
+/**
+ * 最近一枚鱼卵的剩余孵化秒数
+ */
+uint16_t fishEggNextRemainSec() {
+  float best = -1.0f;
+  for (int i = 0; i < MAX_EGGS; i++) {
+    if (!s_eggs[i].active) continue;
+    if (best < 0 || s_eggs[i].remain < best) best = s_eggs[i].remain;
+  }
+  if (best < 0) return 0;
+  return (uint16_t)(best + 0.5f);
+}
+
+/**
+ * 当前水质 0~100
+ */
+uint8_t fishWaterQuality() {
+  int q = (int)(s_water + 0.5f);
+  if (q < 0) q = 0;
+  if (q > 100) q = 100;
+  return (uint8_t)q;
+}
+
+/**
+ * 初始化鱼群与场景装饰
+ */
+void fishInit() {
+  memset(s_fish, 0, sizeof(s_fish));
+  memset(s_pellets, 0, sizeof(s_pellets));
+  memset(s_eggs, 0, sizeof(s_eggs));
+  s_water = 100.0f;
+  s_time = 0.0f;
+  s_breedTimer = 0.0f;
+  s_cullTimer = 0.0f;
+  s_nextId = 1;
+  for (int i = 0; i < BUBBLE_COUNT; i++) initBubble(s_bubbles[i], true);
+  initSinLut();
+  buildPlants();
+  for (int i = 0; i < settings.fishCount; i++) {
+    float x = frand(34, SCREEN_W - 34);
+    float y = frand(46, 176);
+    // 初始鱼有大有小，更有层次感（整体尺寸随体型上限同步减半）
+    float sz = frand(12.0f, 19.0f);
+    spawnFishAt(x, y, sz);
+  }
+}
+
+/**
+ * 重置鱼群：按当前设置重建
+ */
+void fishReset() {
+  fishInit();
+  // 重置后气泡铺满全屏高度，看起来更自然
+}
+
+/**
+ * 数量少于目标时补鱼，多于目标时移除多余的鱼
+ */
+void fishAdjustCount(uint8_t target) {
+  if (target > MAX_FISH) target = MAX_FISH;
+  int pop = fishCount();
+  while (pop > target) {
+    // 从后往前移除
+    for (int i = MAX_FISH - 1; i >= 0; i--) {
+      if (s_fish[i].active) {
+        s_fish[i].active = false;
+        break;
+      }
+    }
+    pop--;
+  }
+  while (pop < target) {
+    if (!spawnFishAt(frand(34, SCREEN_W - 34), frand(46, 176), frand(10.0f, 15.0f))) break;
+    pop++;
+  }
+}
+
+/**
+ * 撒鱼食：最多同时存在 MAX_PELLETS 颗
+ */
+void fishFeed(uint8_t pellets) {
+  for (uint8_t n = 0; n < pellets; n++) {
+    bool placed = false;
+    for (int i = 0; i < MAX_PELLETS; i++) {
+      Pellet& p = s_pellets[i];
+      if (p.active) continue;
+      p.active = true;
+      p.x = frand(18, SCREEN_W - 18);
+      p.y = 4.0f;
+      p.vx = frand(-4.0f, 4.0f);
+      p.vy = frand(10.0f, 22.0f);
+      p.age = 0.0f;
+      p.settled = false;
+      p.settleAge = 0.0f;
+      placed = true;
+      break;
+    }
+    if (!placed) break;
+  }
+}
+
+/**
+ * 换水：水质恢复到 100%
+ */
+void fishWaterChange() { s_water = 100.0f; }
+
+/**
+ * 在鱼群附近产下一枚鱼卵，返回是否成功
+ */
+static bool layEgg() {
+  // 先找一个空闲鱼卵槽
+  Egg* egg = nullptr;
+  for (int i = 0; i < MAX_EGGS; i++) {
+    if (!s_eggs[i].active) {
+      egg = &s_eggs[i];
+      break;
+    }
+  }
+  if (egg == nullptr) return false;
+
+  // 从成年鱼里随机挑一条作为产卵位置参考
+  int matureIdx[MAX_FISH];
+  int matureN = 0;
+  for (int i = 0; i < MAX_FISH; i++) {
+    if (s_fish[i].active && fishIsMature(s_fish[i])) matureIdx[matureN++] = i;
+  }
+  if (matureN == 0) return false;
+  const Fish& parent = s_fish[matureIdx[random(0, matureN)]];
+
+  egg->active = true;
+  egg->x = parent.x + frand(-22, 22);
+  egg->y = parent.y + frand(-12, 12);
+  if (egg->x < 16) egg->x = 16;
+  if (egg->x > SCREEN_W - 16) egg->x = SCREEN_W - 16;
+  if (egg->y < 24) egg->y = 24;
+  if (egg->y > 190) egg->y = 190;
+  egg->total = (float)settings.hatchTime;
+  egg->remain = egg->total;
+  return true;
+}
+
+/**
+ * 立即产卵（网页按钮）
+ */
+bool fishBreedNow() {
+  if (fishMatureCount() < 1) return false;
+  if ((int)fishCount() + (int)fishEggCount() >= MAX_FISH) return false;
+  return layEgg();
+}
+
+/**
+ * 在鱼食中找距离 (x, y) 最近且未被其他鱼锁定的鱼食，减少多条鱼扎堆抢同一颗
+ */
+static int findNearestPellet(float x, float y, float maxDist, int selfIdx) {
+  int best = -1;
+  float bestD2 = maxDist * maxDist;
+  for (int i = 0; i < MAX_PELLETS; i++) {
+    if (!s_pellets[i].active) continue;
+    // 已被其他鱼锁定的鱼食不重复抢
+    bool claimed = false;
+    for (int j = 0; j < MAX_FISH; j++) {
+      if (j != selfIdx && s_fish[j].active && s_fish[j].seekPellet == i) {
+        claimed = true;
+        break;
+      }
+    }
+    if (claimed) continue;
+    float dx = s_pellets[i].x - x;
+    float dy = s_pellets[i].y - y;
+    float d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/**
+ * 为鱼挑选一个新的随机游动目标：
+ * 围绕自身固定活动带取 4 个候选点，选离其他鱼最远的一个，避免鱼群聚集重叠
+ */
+static void pickWanderTarget(Fish& f) {
+  if (f.homeY <= 0.0f) f.homeY = 100.0f;
+  float bestX = f.targetX, bestY = f.targetY, bestScore = -1.0f;
+  for (int cand = 0; cand < 4; cand++) {
+    float cx = frand(24.0f, SCREEN_W - 24.0f);
+    float cy = f.homeY + frand(-28.0f, 28.0f);
+    if (cy < 32.0f) cy = 32.0f;
+    if (cy > 190.0f) cy = 190.0f;
+    float score = 99999.0f;
+    for (int n = 0; n < MAX_FISH; n++) {
+      const Fish& o = s_fish[n];
+      if (!o.active || &o == &f) continue;
+      float ddx = o.x - cx;
+      float ddy = o.y - cy;
+      float dd = ddx * ddx + ddy * ddy;
+      if (dd < score) score = dd;
+    }
+    score += frand(0.0f, 400.0f);
+    if (score > bestScore) {
+      bestScore = score;
+      bestX = cx;
+      bestY = cy;
+    }
+  }
+  f.targetX = bestX;
+  f.targetY = bestY;
+  f.retargetIn = frand(1.6f, 4.0f);
+}
+
+/**
+ * 平滑转向：让速度向期望速度靠拢（responsiveness 越大越灵活）
+ */
+static void steerTo(Fish& f, float desVx, float desVy, float dt, float responsiveness) {
+  float k = responsiveness * dt;
+  if (k > 1.0f) k = 1.0f;
+  f.vx += (desVx - f.vx) * k;
+  f.vy += (desVy - f.vy) * k;
+}
+
+/**
+ * 推进鱼缸模拟（dt 秒）
+ */
+void fishUpdate(float dt) {
+  if (dt <= 0.0f) return;
+  if (dt > 0.1f) dt = 0.1f;
+  s_time += dt;
+
+  float maxLen = (float)fishMaxBodyPx();
+
+  // ---- 1. 水质变化：开启监测时约 4 天从 100% 降到 0% ----
+  if (settings.waterMonitor) {
+    s_water -= dt * 100.0f / (4.0f * 86400.0f);
+    if (s_water < 0.0f) s_water = 0.0f;
+  }
+
+  // ---- 2. 自动淘汰：默认关闭；开启后水质很差时每隔一段时间淘汰最弱的鱼 ----
+  if (settings.autoCull) {
+    if (s_water < 15.0f && fishCount() > 1) {
+      s_cullTimer += dt;
+      if (s_cullTimer >= 40.0f) {
+        s_cullTimer = 0.0f;
+        // 找出体长最小的鱼淘汰
+        int weakest = -1;
+        for (int i = 0; i < MAX_FISH; i++) {
+          if (!s_fish[i].active) continue;
+          if (weakest < 0 || s_fish[i].size < s_fish[weakest].size) weakest = i;
+        }
+        if (weakest >= 0) {
+          s_fish[weakest].active = false;
+          showToast("WATER DIRTY CULL 1", 1800);
+        }
+      }
+    } else {
+      s_cullTimer = 0.0f;
+    }
+  } else {
+    s_cullTimer = 0.0f;
+  }
+
+  // ---- 3. 鱼食运动 ----
+  for (int i = 0; i < MAX_PELLETS; i++) {
+    Pellet& p = s_pellets[i];
+    if (!p.active) continue;
+    p.age += dt;
+    if (!p.settled) {
+      p.vy += 18.0f * dt;
+      if (p.vy > 46.0f) p.vy = 46.0f;
+      // 轻微左右漂动，模拟水流
+      p.vx += sinf(s_time * 3.0f + p.y * 0.09f) * 4.0f * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.x < 8.0f) { p.x = 8.0f; p.vx = fabsf(p.vx); }
+      if (p.x > SCREEN_W - 8.0f) { p.x = SCREEN_W - 8.0f; p.vx = -fabsf(p.vx); }
+      if (p.y >= 212.0f) {
+        p.y = 212.0f;
+        p.settled = true;
+        p.settleAge = 0.0f;
+      }
+    } else {
+      p.settleAge += dt;
+    }
+    // 过期：漂浮太久或沉底太久后消失
+    if (p.age > 18.0f || p.settleAge > 6.0f) p.active = false;
+  }
+
+  // ---- 4. 鱼卵孵化 ----
+  for (int i = 0; i < MAX_EGGS; i++) {
+    Egg& e = s_eggs[i];
+    if (!e.active) continue;
+    e.remain -= dt;
+    if (e.remain <= 0.0f) {
+      e.active = false;
+      // 鱼群满员时鱼卵自然失效（受 MAX_FISH 上限约束）
+      if (fishCount() < MAX_FISH) {
+        spawnFishAt(e.x, e.y, FISH_MIN_LEN);
+      }
+    }
+  }
+
+  // ---- 5. 自动繁殖：成熟鱼达到 2 条且有空位时，定时产卵 ----
+  if (settings.autoBreed) {
+    int pop = fishCount();
+    int eggs = fishEggCount();
+    if (fishMatureCount() >= 2 && (pop + eggs) < MAX_FISH) {
+      s_breedTimer += dt;
+      if (s_breedTimer >= BREED_INTERVAL_SEC) {
+        s_breedTimer = 0.0f;
+        layEgg();
+      }
+    } else {
+      s_breedTimer = 0.0f;
+    }
+  } else {
+    s_breedTimer = 0.0f;
+  }
+
+  // ---- 6. 鱼群行为 ----
+  float speedBase = 10.0f + settings.swimSpeed * 3.5f;
+  float growthMult = (float)settings.growthSpeed / 5.0f;
+  float growPerSec = (maxLen - FISH_MIN_LEN) / GROW_FULL_SEC * growthMult;
+
+  for (int i = 0; i < MAX_FISH; i++) {
+    Fish& f = s_fish[i];
+    if (!f.active) continue;
+
+    // 体型上限约束（调小体型上限后逐步收敛）
+    if (f.size > maxLen) f.size = maxLen;
+
+    // 饱食度随时间下降
+    f.fullness -= dt * 0.55f;
+    if (f.fullness < 0.0f) f.fullness = 0.0f;
+
+    // 生长：吃饱时更快，水质太差时变慢
+    if (f.size < maxLen) {
+      float g = growPerSec;
+      if (f.fullness > 60.0f) g *= 1.5f;
+      if (s_water < 25.0f) g *= 0.5f;
+      f.size += g * dt;
+      if (f.size > maxLen) f.size = maxLen;
+    }
+
+    // 体型越大游得略慢一点，增加层次感
+    float spd = speedBase * (0.80f + 0.40f * (f.size / maxLen));
+    bool handled = false;
+
+    // 分离力：与附近同伴保持距离，越近推力越强，减少聚集重叠
+    float sepX = 0.0f, sepY = 0.0f;
+    for (int m = 0; m < MAX_FISH; m++) {
+      if (m == i || !s_fish[m].active) continue;
+      const Fish& o = s_fish[m];
+      float sdx = f.x - o.x;
+      float sdy = f.y - o.y;
+      float minSep = (f.size + o.size) * 0.55f + 12.0f;
+      float sd2 = sdx * sdx + sdy * sdy;
+      if (sd2 < minSep * minSep) {
+        float sd = sqrtf(sd2) + 0.01f;
+        float push = (minSep - sd) / minSep;
+        sepX += sdx / sd * push;
+        sepY += sdy / sd * push;
+      }
+    }
+
+    // 已锁定鱼食：冲向鱼食并吃掉
+    if (f.seekPellet >= 0) {
+      Pellet& p = s_pellets[f.seekPellet];
+      if (!p.active) {
+        f.seekPellet = -1;
+      } else {
+        float dx = p.x - f.x;
+        float dy = p.y - f.y;
+        float d = sqrtf(dx * dx + dy * dy) + 0.001f;
+        float eatDist = 5.0f + f.size * 0.12f;
+        if (d <= eatDist) {
+          // 吃掉鱼食
+          p.active = false;
+          f.seekPellet = -1;
+          f.fullness += 38.0f;
+          if (f.fullness > 100.0f) f.fullness = 100.0f;
+          handled = true;  // 本帧不再转向
+        } else {
+          float s2 = spd * 1.85f;
+          // 抢食时也带少量分离力，避免多条鱼叠在同一位置
+          steerTo(f, dx / d * s2 + sepX * spd * 0.5f, dy / d * s2 + sepY * spd * 0.5f, dt, 5.0f);
+          f.phase += dt * (7.0f + spd * 0.18f);  // 抢食时摆尾更快
+          handled = true;
+        }
+      }
+    }
+
+    if (!handled) {
+      // 尝试锁定一颗鱼食：概率由「捕食概率」和饥饿程度决定
+      bool locked = false;
+      if (settings.predationProb > 0 && f.fullness < 92.0f) {
+        float chancePerSec = (settings.predationProb / 100.0f) * 2.2f *
+                             (1.0f + (100.0f - f.fullness) / 120.0f);
+        if (frand(0.0f, 1.0f) < chancePerSec * dt) {
+          int idx = findNearestPellet(f.x, f.y, 230.0f, i);
+          if (idx >= 0) {
+            f.seekPellet = (int8_t)idx;
+            Pellet& p = s_pellets[idx];
+            float dx = p.x - f.x;
+            float dy = p.y - f.y;
+            float d = sqrtf(dx * dx + dy * dy) + 0.001f;
+            float s2 = spd * 1.85f;
+            steerTo(f, dx / d * s2 + sepX * spd * 0.5f, dy / d * s2 + sepY * spd * 0.5f, dt, 5.0f);
+            locked = true;
+          }
+        }
+      }
+
+      if (!locked) {
+        // 随机游动
+        f.retargetIn -= dt;
+        float dx = f.targetX - f.x;
+        float dy = f.targetY - f.y;
+        if (f.retargetIn <= 0.0f || (dx * dx + dy * dy) < 100.0f) {
+          pickWanderTarget(f);
+          dx = f.targetX - f.x;
+          dy = f.targetY - f.y;
+        }
+        float d = sqrtf(dx * dx + dy * dy) + 0.001f;
+        // 叠加轻微上下摆动与同伴分离力，看起来更自然且不易扎堆
+        float desVy = dy / d * spd + sinf(s_time * 1.3f + f.phase) * 4.0f + sepY * spd * 1.3f;
+        steerTo(f, dx / d * spd + sepX * spd * 1.3f, desVy, dt, 2.2f);
+      }
+      f.phase += dt * (6.0f + spd * 0.15f);  // 摆尾节奏加快，游动更灵动
+    }
+
+    // 积分位置
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+
+    // 硬性防重叠：身体中心距离过近时直接把两条鱼推开
+    for (int m2 = 0; m2 < MAX_FISH; m2++) {
+      if (m2 == i || !s_fish[m2].active) continue;
+      const Fish& o2 = s_fish[m2];
+      float rx = f.x - o2.x;
+      float ry = f.y - o2.y;
+      float minC = (f.size + o2.size) * 0.38f + 5.0f;
+      float r2 = rx * rx + ry * ry;
+      if (r2 < minC * minC) {
+        float rd = sqrtf(r2) + 0.01f;
+        float overlap = (minC - rd) * 0.5f;
+        f.x += rx / rd * overlap;
+        f.y += ry / rd * overlap;
+      }
+    }
+
+    // 边界反弹
+    const float margin = 12.0f;
+    if (f.x < margin) { f.x = margin; f.vx = fabsf(f.vx); }
+    if (f.x > SCREEN_W - margin) { f.x = SCREEN_W - margin; f.vx = -fabsf(f.vx); }
+    if (f.y < 22.0f) { f.y = 22.0f; f.vy = fabsf(f.vy); }
+    if (f.y > 194.0f) { f.y = 194.0f; f.vy = -fabsf(f.vy); }
+
+    // 期望朝向随水平速度改变；转身用横向压缩动画平滑过渡（scaleX 从 +1 经 0 到 -1）
+    if (f.vx > 2.0f) f.wantDir = 1;
+    else if (f.vx < -2.0f) f.wantDir = -1;
+    float turnStep = dt * 5.5f;
+    if (f.scaleX < (float)f.wantDir) f.scaleX = fminf((float)f.wantDir, f.scaleX + turnStep);
+    else if (f.scaleX > (float)f.wantDir) f.scaleX = fmaxf((float)f.wantDir, f.scaleX - turnStep);
+    int headingDir = (f.scaleX >= 0.0f) ? 1 : -1;
+    // 俯仰角：根据游动方向轻微抬头/低头（上下游动时鱼头朝上/朝下）
+    float targetPitch = 0.0f;
+    if (fabsf(f.vx) + fabsf(f.vy) > 4.0f) {
+      targetPitch = atan2f(f.vy, f.vx) - (headingDir < 0 ? 3.14159265f : 0.0f);
+      while (targetPitch > 3.14159265f) targetPitch -= 6.2831853f;
+      while (targetPitch < -3.14159265f) targetPitch += 6.2831853f;
+      if (targetPitch > 0.6f) targetPitch = 0.6f;
+      if (targetPitch < -0.6f) targetPitch = -0.6f;
+      targetPitch *= fminf(1.0f, fabsf(f.scaleX));  // 转身时逐渐回正
+    }
+    f.pitch += (targetPitch - f.pitch) * fminf(1.0f, dt * 7.0f);
+    f.dir = (int8_t)headingDir;
+  }
+
+  // ---- 7. 气泡上升 ----
+  for (int i = 0; i < BUBBLE_COUNT; i++) {
+    Bubble& b = s_bubbles[i];
+    b.y -= b.speed * dt;
+    b.x += sinf(s_time * 2.0f + b.phase) * 5.0f * dt;
+    if (b.y < -4.0f) initBubble(b, false);
+    if (b.x < 4.0f) b.x = 4.0f;
+    if (b.x > SCREEN_W - 4.0f) b.x = SCREEN_W - 4.0f;
+  }
+}
+
+/**
+ * 导出鱼群盘点信息（网页列表用）
+ */
+uint8_t fishGetBriefs(FishBrief* out, uint8_t maxN) {
+  uint8_t n = 0;
+  float maxLen = (float)fishMaxBodyPx();
+  for (int i = 0; i < MAX_FISH && n < maxN; i++) {
+    const Fish& f = s_fish[i];
+    if (!f.active) continue;
+    FishBrief& b = out[n++];
+    b.id = f.id;
+    float ratio = f.size / maxLen;
+    if (ratio < 0.5f) b.stage = 0;
+    else if (ratio < 0.68f) b.stage = 1;
+    else b.stage = 2;
+    b.lenPx = (uint8_t)(f.size + 0.5f);
+    int fl = (int)(f.fullness + 0.5f);
+    b.fullness = (uint8_t)(fl < 0 ? 0 : (fl > 100 ? 100 : fl));
+    b.state = (f.seekPellet >= 0) ? 1 : 0;
+  }
+  return n;
+}
+
+// ================= 绘制部分 =================
+
+// 用已交换字节序的颜色快速填充一行像素
+static inline void fillRowRaw(int y, uint16_t rawColor, int x0, int x1) {
+  if (y < 0 || y >= SCREEN_H) return;
+  if (x0 < 0) x0 = 0;
+  if (x1 >= SCREEN_W) x1 = SCREEN_W - 1;
+  if (x0 > x1) return;
+  uint16_t* row = fb + y * SCREEN_W;
+  for (int x = x0; x <= x1; x++) row[x] = rawColor;
+}
+
+// 以 s×s 像素方块写入画布（颜色为正常 RGB565），用于像素风绘制
+static inline void putBlock(int x, int y, int s, uint16_t color) {
+  if (x < 0 || y < 0 || x + s > SCREEN_W || y + s > SCREEN_H) return;
+  uint16_t raw = SWAP565(color);
+  for (int yy = 0; yy < s; yy++) {
+    uint16_t* row = fb + (y + yy) * SCREEN_W + x;
+    for (int xx = 0; xx < s; xx++) row[xx] = raw;
+  }
+}
+
+// 以 2x2 像素块写入画布（颜色已交换字节序），高频绘制路径使用
+static inline void putBlockRaw(int x, int y, uint16_t raw) {
+  if (x < 0 || y < 0 || x + 1 >= SCREEN_W || y + 1 >= SCREEN_H) return;
+  uint16_t* r0 = fb + y * SCREEN_W + x;
+  uint16_t* r1 = r0 + SCREEN_W;
+  r0[0] = raw; r0[1] = raw;
+  r1[0] = raw; r1[1] = raw;
+}
+
+// 以 2x2 像素块半透明写入画布（颜色为正常 RGB565，alpha 为 0~255 不透明度）
+// 优化：直接用位移混合（>>8），不再每像素调用带除法的 mix565
+static inline void putBlockAlpha(int x, int y, uint16_t color, uint8_t alpha) {
+  if (x < 0 || y < 0 || x + 1 >= SCREEN_W || y + 1 >= SCREEN_H) return;
+  uint16_t* rows[2] = {fb + y * SCREEN_W + x, fb + (y + 1) * SCREEN_W + x};
+  uint16_t sr = (color >> 11) & 0x1F;
+  uint16_t sg = (color >> 5) & 0x3F;
+  uint16_t sb = color & 0x1F;
+  uint16_t ia = (uint16_t)(255 - alpha);
+  for (int ry = 0; ry < 2; ry++) {
+    for (int rx = 0; rx < 2; rx++) {
+      uint16_t d = SWAP565(rows[ry][rx]);  // 画布内为大端，先转回正常 RGB565
+      uint16_t dr = (d >> 11) & 0x1F;
+      uint16_t dg = (d >> 5) & 0x3F;
+      uint16_t db = d & 0x1F;
+      uint16_t r = (uint16_t)((dr * ia + sr * alpha) >> 8);
+      uint16_t g = (uint16_t)((dg * ia + sg * alpha) >> 8);
+      uint16_t b = (uint16_t)((db * ia + sb * alpha) >> 8);
+      rows[ry][rx] = SWAP565((uint16_t)((r << 11) | (g << 5) | b));
+    }
+  }
+}
+
+/**
+ * 像素风沙底：浅灰蓝颗粒噪点 + 顶部亮线 + 扁椭圆鹅卵石
+ * 优化：颜色提前转成原始字节序，逐像素直接写入，避免每像素重复交换与函数调用
+ */
+static void drawSand(uint8_t murk, uint16_t murkC) {
+  uint16_t lightC = RGB565(205, 214, 228);
+  uint16_t midC = RGB565(158, 170, 192);
+  uint16_t darkC = RGB565(112, 126, 154);
+  uint16_t whiteC = RGB565(238, 244, 250);
+  uint16_t pebC = RGB565(86, 104, 144);
+  uint16_t pebHi = RGB565(126, 146, 186);
+  uint16_t pebLo = RGB565(58, 74, 112);
+  if (murk > 0) {
+    uint8_t k = murk / 2;
+    lightC = mix565(lightC, murkC, k);
+    midC = mix565(midC, murkC, k);
+    darkC = mix565(darkC, murkC, k);
+    whiteC = mix565(whiteC, murkC, k);
+    pebC = mix565(pebC, murkC, k);
+    pebHi = mix565(pebHi, murkC, k);
+    pebLo = mix565(pebLo, murkC, k);
+  }
+  uint16_t rLight = SWAP565(lightC), rMid = SWAP565(midC);
+  uint16_t rDark = SWAP565(darkC), rWhite = SWAP565(whiteC);
+  for (int y = 216; y < SCREEN_H; y++) {
+    uint16_t* row = fb + y * SCREEN_W;
+    uint16_t base = (y < 220) ? rLight : ((y > 232) ? rDark : rMid);
+    for (int x = 0; x < SCREEN_W; x++) {
+      uint32_t n = (uint32_t)(x * 37 + y * 91 + x * y * 7);
+      n = (n ^ (n >> 5)) & 31;
+      uint16_t c = base;
+      if (n < 4) c = rWhite;
+      else if (n < 12) c = rDark;
+      else if (n > 25) c = rLight;
+      row[x] = c;
+    }
+  }
+  fillRowRaw(216, SWAP565(RGB565(230, 238, 246)), 0, SCREEN_W - 1);
+
+  // 鹅卵石：蓝灰色扁椭圆，顶部带高光
+  static const int16_t peb[][3] = {
+      {30, 228, 7}, {64, 233, 4}, {110, 226, 8}, {150, 231, 5},
+      {196, 227, 7}, {224, 234, 4}, {86, 236, 3},
+  };
+  uint16_t rPeb = SWAP565(pebC), rPebHi = SWAP565(pebHi), rPebLo = SWAP565(pebLo);
+  for (unsigned i = 0; i < sizeof(peb) / sizeof(peb[0]); i++) {
+    int cx = peb[i][0], cy = peb[i][1], rx = peb[i][2];
+    int ry = (rx + 1) / 2;
+    for (int dy = -ry; dy <= ry; dy++) {
+      float q = 1.0f - (float)(dy * dy) / (float)(ry * ry + 1);
+      if (q < 0.0f) q = 0.0f;
+      int half = (int)((float)rx * sqrtf(q));
+      int x0 = cx - half, x1 = cx + half;
+      if (x0 < 0) x0 = 0;
+      if (x1 >= SCREEN_W) x1 = SCREEN_W - 1;
+      if (x0 > x1) continue;
+      uint16_t c = (dy < 0) ? rPebHi : ((dy == ry) ? rPebLo : rPeb);
+      uint16_t* row = fb + (cy + dy) * SCREEN_W;
+      for (int x = x0; x <= x1; x++) row[x] = c;
+    }
+  }
+}
+
+// 确定性伪随机（同一 seed 每次得到相同布局，保证水草形态稳定不闪烁）
+static inline float rnd(uint32_t n) {
+  n = (n ^ 61u) ^ (n >> 16);
+  n = n + (n << 3);
+  n = n ^ (n >> 4);
+  n = n * 0x27d4eb2du;
+  n = n ^ (n >> 15);
+  return (float)n * (1.0f / 4294967296.0f);
+}
+
+// ================= 水草预计算与渲染（性能优化版） =================
+// 水草形态在 fishInit 中一次性算好：每根茎的摆动参数、虚线/宽度/叶片/步进决策全部预存，
+// 渲染时只做查表与少量乘加，不再调用 sinf 和随机数，显著降低 C3 的每帧开销。
+
+#define MAX_STRANDS 112
+#define STRAND_MAX_ROWS 40
+#define ANG_LUT_SCALE 40.743665f  // 弧度 -> 256 项正弦表下标
+
+struct Strand {
+  int16_t x0;
+  uint8_t h;
+  uint8_t pal;
+  uint8_t startYY;
+  uint8_t rows;
+  float invH;
+  float amp, lean, phaseI, freqI, phase2I, freq2I;
+  uint8_t bits[25];  // 每行 5 位决策：跳过/宽3/叶片/叶片方向/步进3，最多 40 行
+};
+
+static Strand s_strands[MAX_STRANDS];
+static uint8_t s_strandCount = 0;
+static int16_t s_sinLut[256];
+
+// 5 套水草配色：[主色, 顶部亮色, 底部暗色]（正常 RGB565）
+static const uint16_t kPlantPal[5][3] = {
+    {RGB565(40, 200, 232), RGB565(96, 232, 248), RGB565(24, 120, 184)},   // 0 亮青
+    {RGB565(40, 216, 176), RGB565(96, 244, 204), RGB565(16, 122, 120)},   // 1 青绿
+    {RGB565(48, 224, 144), RGB565(104, 248, 188), RGB565(16, 122, 80)},   // 2 翠绿
+    {RGB565(30, 122, 156), RGB565(46, 156, 188), RGB565(18, 74, 104)},    // 3 后层暗青
+    {RGB565(30, 138, 134), RGB565(48, 168, 160), RGB565(14, 78, 82)},     // 4 后层暗青绿
+};
+
+/**
+ * 初始化 256 项正弦查找表（值域 -1024~1024）
+ */
+static void initSinLut() {
+  for (int i = 0; i < 256; i++) {
+    s_sinLut[i] = (int16_t)(sinf((float)i * 6.2831853f / 256.0f) * 1024.0f);
+  }
+}
+
+// 位流写入：第 k 行 5 位决策
+static inline void setDec(uint8_t* bits, int k, uint8_t v) {
+  int bitPos = k * 5;
+  int byteIdx = bitPos >> 3;
+  int shift = bitPos & 7;
+  uint16_t cur = bits[byteIdx];
+  if (byteIdx + 1 < 25) cur |= (uint16_t)bits[byteIdx + 1] << 8;
+  cur &= (uint16_t)~(0x1Fu << shift);
+  cur |= (uint16_t)(v & 0x1F) << shift;
+  bits[byteIdx] = (uint8_t)cur;
+  if (byteIdx + 1 < 25) bits[byteIdx + 1] = (uint8_t)(cur >> 8);
+}
+
+// 位流读取：第 k 行 5 位决策
+static inline uint8_t getDec(const uint8_t* bits, int k) {
+  int bitPos = k * 5;
+  int byteIdx = bitPos >> 3;
+  int shift = bitPos & 7;
+  uint16_t cur = bits[byteIdx];
+  if (byteIdx + 1 < 25) cur |= (uint16_t)bits[byteIdx + 1] << 8;
+  return (uint8_t)((cur >> shift) & 0x1F);
+}
+
+/**
+ * 把一根水草茎的形态与逐行决策预计算进 s_strands
+ */
+static void addStrand(int x0, int h, uint8_t pal, uint32_t seed, float leanK, float wave,
+                      float gap, float leaf) {
+  if (h < 4 || s_strandCount >= MAX_STRANDS) return;
+  if (h > 80) h = 80;
+  Strand& st = s_strands[s_strandCount++];
+  float phase = rnd(seed) * 6.2831853f;
+  float freq = 2.0f + rnd(seed + 3u) * 2.4f;
+  st.x0 = (int16_t)x0;
+  st.h = (uint8_t)h;
+  st.pal = pal;
+  st.invH = 1.0f / (float)h;
+  st.lean = (rnd(seed + 1u) - 0.5f) * leanK;
+  st.amp = (1.6f + rnd(seed + 2u) * 3.6f) * wave;
+  st.phaseI = phase * ANG_LUT_SCALE;
+  st.freqI = freq * ANG_LUT_SCALE;
+  st.phase2I = phase * 1.7f * ANG_LUT_SCALE;
+  st.freq2I = freq * 2.1f * ANG_LUT_SCALE;
+  st.startYY = (uint8_t)(rnd(seed + 4u) * 3.0f);
+  memset(st.bits, 0, sizeof(st.bits));
+  int yy = st.startYY;
+  int k = 0;
+  while (yy < h && k < STRAND_MAX_ROWS) {
+    uint8_t b = 0;
+    if (rnd(seed + 100u + (uint32_t)k * 7u) < gap) b |= 0x01;
+    if (rnd(seed + 200u + (uint32_t)k * 5u) < 0.25f) b |= 0x02;
+    if (rnd(seed + 300u + (uint32_t)k * 3u) < leaf) b |= 0x04;
+    if (rnd(seed + 400u + (uint32_t)k) < 0.5f) b |= 0x08;
+    if (rnd(seed + 500u + (uint32_t)k * 11u) < 0.35f) b |= 0x10;
+    setDec(st.bits, k, b);
+    yy += 2 + ((b & 0x10) ? 1 : 0);
+    k++;
+  }
+  st.rows = (uint8_t)k;
+}
+
+// 一丛水草的定义
+struct PlantCluster {
+  int16_t x;
+  uint8_t w;
+  uint8_t h;
+  uint8_t n;
+  uint8_t pal;
+};
+
+/**
+ * 把一丛水草的茎加入预计算列表（底部矮草丛由 3 根减为 2 根以节省性能）
+ */
+static void addCluster(const PlantCluster& cl, uint32_t seedBase, float leanK, float wave,
+                       float gap, float leaf) {
+  for (int s = 0; s < cl.n; s++) {
+    uint32_t seed = (uint32_t)cl.x * 131u + (uint32_t)s * 977u + seedBase;
+    float frac = ((float)s + 0.15f + rnd(seed) * 0.7f) / (float)cl.n;
+    float x0 = (float)cl.x - (float)cl.w * 0.5f + frac * (float)cl.w;
+    float edge = 1.0f - fabsf(frac - 0.5f) * 1.15f;
+    if (edge < 0.06f) edge = 0.06f;
+    float h = (float)cl.h * (0.26f + 0.74f * edge) * (0.50f + 0.70f * rnd(seed + 5u));
+    addStrand((int)(x0 + 0.5f), (int)(h + 0.5f), cl.pal, seed, leanK, wave, gap, leaf);
+  }
+  for (int g = 0; g < 2; g++) {
+    uint32_t seed = (uint32_t)cl.x * 733u + (uint32_t)g * 431u + seedBase;
+    float gx = (float)cl.x - (float)cl.w * 0.5f + rnd(seed) * (float)cl.w;
+    float gh = 6.0f + rnd(seed + 1u) * 11.0f;
+    addStrand((int)(gx + 0.5f), (int)(gh + 0.5f), cl.pal, seed, leanK, wave, 0.08f, 0.0f);
+  }
+}
+
+/**
+ * 构建双层景深水草（水草方案 2）：后层暗色矮草 + 前层亮色高草
+ */
+static void buildPlants() {
+  s_strandCount = 0;
+  static const PlantCluster kBack[] = {
+      {36, 32, 38, 8, 3}, {98, 36, 44, 9, 4}, {162, 32, 34, 8, 3}, {218, 30, 42, 8, 4},
+  };
+  for (unsigned i = 0; i < sizeof(kBack) / sizeof(kBack[0]); i++) {
+    addCluster(kBack[i], 37, 0.7f, 0.9f, 0.22f, 0.10f);
+  }
+  static const PlantCluster kFront[] = {
+      {18, 24, 66, 9, 0}, {58, 16, 30, 5, 1}, {102, 22, 78, 9, 2}, {136, 14, 24, 4, 0},
+      {176, 26, 58, 9, 1}, {210, 18, 70, 8, 2}, {232, 10, 20, 3, 0},
+  };
+  for (unsigned i = 0; i < sizeof(kFront) / sizeof(kFront[0]); i++) {
+    addCluster(kFront[i], 11, 1.0f, 1.0f, 0.15f, 0.18f);
+  }
+}
+
+/**
+ * 画 1 像素高的水平短线段（原始字节序颜色），用于水草虚线
+ */
+static inline void putSeg(int x, int y, int w, uint16_t raw) {
+  if (y < 0 || y >= SCREEN_H) return;
+  if (x < 0) { w += x; x = 0; }
+  if (x + w > SCREEN_W) w = SCREEN_W - x;
+  if (w <= 0) return;
+  uint16_t* p = fb + y * SCREEN_W + x;
+  if (w >= 3) { p[0] = raw; p[1] = raw; p[2] = raw; }
+  else if (w == 2) { p[0] = raw; p[1] = raw; }
+  else p[0] = raw;
+}
+
+/**
+ * 渲染一根预计算好的水草茎
+ */
+static void drawStrandFrame(const Strand& st, const uint16_t palRaw[5][3], float timeI1, float timeI2) {
+  const uint16_t* p = palRaw[st.pal];
+  float invH = st.invH;
+  float leanH = st.lean * (float)st.h * 0.22f;
+  int yy = st.startYY;
+  int rows = st.rows;
+  for (int k = 0; k < rows; k++) {
+    uint8_t d = getDec(st.bits, k);
+    float t = (float)yy * invH;
+    int idx1 = (int)((float)yy * st.freqI * invH + st.phaseI + timeI1) & 255;
+    int idx2 = (int)((float)yy * st.freq2I * invH + st.phase2I + timeI2) & 255;
+    float bend = t * (0.55f + 0.45f * t);
+    float sway = ((float)s_sinLut[idx1] * st.amp + (float)s_sinLut[idx2] * 1.1f) * (1.0f / 1024.0f) * bend + leanH * t;
+    int px = st.x0 + (int)(sway + (sway >= 0.0f ? 0.5f : -0.5f));
+    int py = 215 - yy;
+    if (!(d & 0x01)) {
+      uint16_t c = (t > 0.75f) ? p[1] : ((t > 0.30f) ? p[0] : p[2]);
+      int w = (d & 0x02) ? 3 : 2;
+      putSeg(px - 1, py, w, c);
+      if (d & 0x04) {
+        int dir = (d & 0x08) ? 1 : -1;
+        putSeg(px + dir * w, py - 2, 2, (t > 0.5f) ? p[1] : p[0]);
+      }
+    }
+    yy += 2 + ((d & 0x10) ? 1 : 0);
+  }
+  // 顶部亮尖
+  int idx1 = (int)(st.freqI + st.phaseI + timeI1) & 255;
+  int idx2 = (int)(st.freq2I + st.phase2I + timeI2) & 255;
+  float tipSway = ((float)s_sinLut[idx1] * st.amp + (float)s_sinLut[idx2] * 1.1f) * (1.0f / 1024.0f) + leanH;
+  putSeg(st.x0 + (int)(tipSway + (tipSway >= 0.0f ? 0.5f : -0.5f)), 215 - st.h, 1, p[1]);
+}
+
+/**
+ * 每帧绘制全部水草（使用预计算数据 + 正弦查表）
+ */
+static void drawPlants(uint8_t murk, uint16_t murkC) {
+  uint16_t palRaw[5][3];
+  for (int i = 0; i < 5; i++) {
+    for (int j = 0; j < 3; j++) {
+      uint16_t c = kPlantPal[i][j];
+      if (murk > 0) c = mix565(c, murkC, murk / 2);
+      palRaw[i][j] = SWAP565(c);
+    }
+  }
+  float timeI1 = s_time * 1.25f * ANG_LUT_SCALE;
+  float timeI2 = s_time * 1.7f * ANG_LUT_SCALE;
+  for (int i = 0; i < s_strandCount; i++) {
+    drawStrandFrame(s_strands[i], palRaw, timeI1, timeI2);
+  }
+}
+
+/**
+ * 亮青色空心圆环气泡
+ */
+static void drawBubbles() {
+  for (int i = 0; i < BUBBLE_COUNT; i++) {
+    const Bubble& b = s_bubbles[i];
+    int cx = (int)b.x, cy = (int)b.y;
+    int r = (int)(b.r + 0.5f);
+    if (r < 2) r = 2;
+    gfxCircle(cx, cy, r, RGB565(64, 208, 250));
+    if (r >= 3) gfxCircle(cx, cy, r - 1, RGB565(24, 136, 196));
+    gfxPixel(cx - r / 2, cy - r / 2, RGB565(210, 246, 255));
+  }
+}
+
+/**
+ * 绘制鱼缸顶部水面：暗色水面上方区域 + 发光水面线 + 波光
+ * 水面始终垂直于重力方向：读取 MPU6050 在屏幕平面内的重力分量计算倾斜斜率，
+ * 再叠加两层动态正弦波浪；传感器离线或数据异常时保持水平
+ */
+static void drawWaterSurface() {
+  const int baseY = 26;  // 水面基准高度（屏幕 y）
+
+  // 屏幕平面内重力方向（向右/向下为正），斜率 = -gx/gy（水面垂直于重力）
+  float gx = 0.0f, gy = 1.0f;
+  if (!motionGetTilt(&gx, &gy) || fabsf(gy) < 0.35f) {
+    gx = 0.0f;
+    gy = 1.0f;
+  }
+  float slope = gx / gy;
+  if (slope > 0.40f) slope = 0.40f;    // 限制最大倾斜约 ±22°
+  if (slope < -0.40f) slope = -0.40f;
+
+  // 颜色预转换为画布字节序
+  const uint16_t airRaw = SWAP565(RGB565(2, 5, 12));        // 水面上方暗色空气层
+  const uint16_t lineRaw = SWAP565(RGB565(116, 220, 246));  // 水面线
+  const uint16_t crestRaw = SWAP565(RGB565(210, 246, 255)); // 波峰高光
+  const uint16_t glowRaw = SWAP565(RGB565(42, 132, 182));   // 水面下沿波光
+  const uint16_t glow2Raw = SWAP565(RGB565(16, 64, 102));   // 更深一层的波光
+
+  int cx = SCREEN_W / 2;
+  int t1 = (int)(s_time * 2.2f * ANG_LUT_SCALE);
+  int t2 = (int)(s_time * 3.3f * ANG_LUT_SCALE);
+
+  for (int x = 0; x < SCREEN_W; x++) {
+    // 倾斜偏移：水面线斜率 = -slope，左中右随倾斜升降
+    float tiltY = -slope * (float)(x - cx);
+    // 波浪：两条不同频率的正弦叠加（复用正弦查找表）
+    int i1 = (x * 3 + t1) & 255;
+    int i2 = (x * 5 + t2) & 255;
+    float wave = (float)(s_sinLut[i1] + s_sinLut[i2]) * (1.5f / 1024.0f);
+    float fy = (float)baseY + tiltY + wave;
+    int sy = (int)(fy + (fy >= 0.0f ? 0.5f : -0.5f));
+    if (sy < 2) sy = 2;
+    if (sy > 70) sy = 70;
+
+    // 水面上方：暗色空气区
+    for (int y = 0; y < sy; y++) {
+      fb[y * SCREEN_W + x] = airRaw;
+    }
+    // 水面线（波峰处更亮）
+    fb[sy * SCREEN_W + x] = (wave > 1.0f) ? crestRaw : lineRaw;
+    // 水面下沿两行波光
+    if (sy + 1 < SCREEN_H) fb[(sy + 1) * SCREEN_W + x] = glowRaw;
+    if (sy + 2 < SCREEN_H) fb[(sy + 2) * SCREEN_W + x] = glow2Raw;
+  }
+}
+
+// 鱼身区域网格缓存（96x96 足够覆盖最大体型），每帧每条鱼只算一次区域，避免四邻域重复计算
+#define FISH_GRID_W 96
+static int8_t s_fishGrid[FISH_GRID_W * FISH_GRID_W];
+
+/**
+ * 转身正视图/后视图：横向压缩到接近 0 时，用正对/背对镜头的鱼身保持厚度感
+ * front=true 正视图（面向观众，有两只眼睛）；front=false 后视图（背对观众，身后展开扇形尾鳍，无眼睛）
+ */
+static void drawFishTurnView(float cx, float cy, float A, float B,
+                             uint16_t mainC, uint16_t lightC, uint16_t stripeC, bool front) {
+  (void)A;
+  const int BLK = 2;
+  float hw = B * 0.62f;   // 鱼身半宽（方块）
+  if (hw < 2.0f) hw = 2.0f;
+  float hh = B * 1.05f;   // 鱼身半高（方块）
+  if (hh < 3.0f) hh = 3.0f;
+  int rangeX = (int)ceilf(hw * 1.7f) + 1;
+  int rangeY = (int)ceilf(hh * 1.5f) + 1;
+  float invHw = 1.0f / hw, invHh = 1.0f / hh;
+
+  // 部位判定：0 外部 / 1 身体 / 2 尾鳍（仅后视图） / 3 鳍
+  auto region = [&](int bx, int by) -> uint8_t {
+    float ex = (float)bx * invHw, ey = (float)by * invHh;
+    if (ex * ex + ey * ey <= 1.0f) return 1;
+    // 顶部背鳍小冠
+    if (fabsf((float)bx) <= hw * 0.55f && (float)by < -hh * 0.72f && (float)by >= -hh * 1.28f) return 3;
+    // 左右对称胸鳍/腹鳍
+    if ((float)by >= -hh * 0.1f && (float)by <= hh * 0.5f) {
+      float finW = hw * (1.0f + 0.55f * (1.0f - ((float)by + hh * 0.1f) / (hh * 0.6f)));
+      if (fabsf((float)bx) > hw * 0.72f && fabsf((float)bx) <= finW) return 3;
+    }
+    if (!front) {
+      // 后视图：身体后方展开的扇形尾鳍
+      float tw = hw * 1.25f * (1.0f - fabsf((float)by) / (hh * 1.18f));
+      if (tw > 0.0f && fabsf((float)bx) <= tw) return 2;
+    }
+    return 0;
+  };
+
+  // 局部方块坐标 -> 屏幕像素（对齐到偶数像素）
+  auto place = [&](int bx, int by, int& px, int& py) {
+    px = iround(cx + (float)bx * BLK) & ~1;
+    py = iround(cy + (float)by * BLK) & ~1;
+  };
+
+  // 后视图先画尾巴，再画身体与鳍覆盖其上
+  for (int pass = 0; pass < 2; pass++) {
+    for (int by = -rangeY; by <= rangeY; by++) {
+      for (int bx = -rangeX; bx <= rangeX; bx++) {
+        uint8_t reg = region(bx, by);
+        if (reg == 0) continue;
+        if (pass == 0 && (front || reg != 2)) continue;
+        if (pass == 1 && reg == 2) continue;
+        bool edge = region(bx + 1, by) == 0 || region(bx - 1, by) == 0 ||
+                    region(bx, by + 1) == 0 || region(bx, by - 1) == 0;
+        int px, py;
+        place(bx, by, px, py);
+        if (pass == 0) {
+          // 后视图尾巴：半透明 + 明暗条纹 + 霓虹描边
+          if (edge) putBlockRaw(px, py, SWAP565(mainC));
+          else {
+            uint16_t c = (((bx + by) & 1) == 0) ? stripeC : mainC;
+            putBlockAlpha(px, py, c, 85);
+          }
+        } else if (edge) {
+          uint16_t ec = (((bx + by) & 3) == 0) ? lightC : mainC;
+          putBlockRaw(px, py, SWAP565(ec));
+        } else if (reg == 1) {
+          float ey = (float)by * invHh;
+          uint16_t c;
+          uint8_t alpha;
+          if (ey < -0.25f) { c = lightC; alpha = 80; }
+          else if (ey > 0.35f) { c = stripeC; alpha = 100; }
+          else { c = mainC; alpha = 82; }
+          if (fabsf((float)bx) <= 0.5f && fabsf(ey) < 0.7f) { c = lightC; alpha = 125; }
+          putBlockAlpha(px, py, c, alpha);
+        } else {
+          putBlockAlpha(px, py, stripeC, 65);
+        }
+      }
+    }
+  }
+
+  if (front) {
+    // 正视图：左右对称两只眼睛（2x2 白色眼白 + 1 像素深色瞳孔）
+    int exB = iround(hw * 0.42f);
+    if (exB < 1) exB = 1;
+    int eyB = iround(-hh * 0.32f);
+    uint16_t whiteC = RGB565(248, 251, 255);
+    uint16_t pupilC = RGB565(10, 12, 20);
+    for (int side = -1; side <= 1; side += 2) {
+      int px, py;
+      place(side * exB, eyB, px, py);
+      putBlockRaw(px, py, SWAP565(whiteC));
+      int ppx = px + (side > 0 ? 0 : 1);
+      int ppy = py + 1;
+      if ((unsigned)ppx < (unsigned)SCREEN_W && (unsigned)ppy < (unsigned)SCREEN_H) {
+        fb[ppy * SCREEN_W + ppx] = SWAP565(pupilC);
+      }
+    }
+    // 小嘴：中央下方一条短横线
+    int mpx, mpy;
+    place(0, iround(hh * 0.5f), mpx, mpy);
+    for (int xx = mpx - 1; xx <= mpx + 1; xx++) {
+      if ((unsigned)xx < (unsigned)SCREEN_W && (unsigned)mpy < (unsigned)SCREEN_H) {
+        fb[mpy * SCREEN_W + xx] = SWAP565(mainC);
+      }
+    }
+  }
+}
+
+/**
+ * 绘制一条霓虹描边 + 半透明鱼身的像素鱼（性能优化版）：
+ * 支持转身横向压缩动画、正视图/后视图切换、上下游动俯仰、尾巴行波摆动
+ * 优化：先按行计算区域网格（预计算倒数避免除法），再用网格判断轮廓
+ */
+static void drawFish(const Fish& f) {
+  const int BLK = 2;
+  float sx = f.scaleX;
+  int dir = (sx >= 0.0f) ? 1 : -1;        // 当前朝向（转身经过 0 时翻转）
+  float widthScale = fabsf(sx);
+  if (widthScale < 0.12f) widthScale = 0.12f;
+  float cx = f.x;
+  float cy = f.y + sinf(f.phase) * 0.7f;  // 轻微上下起伏
+  float cosP = cosf(f.pitch), sinP = sinf(f.pitch);
+
+  float A = f.size / (2.0f * BLK);
+  if (A < 4.0f) A = 4.0f;
+  bool angel = (f.hue >= 18 && f.hue <= 62);
+  float B = angel ? A * 0.50f : A * 0.40f;
+  if (B < 2.0f) B = 2.0f;
+
+  uint16_t mainC = hsv565(f.hue, 235, 255);
+  uint16_t lightC = hsv565(normHue((int)f.hue - 6), 90, 255);
+  uint16_t stripeC = hsv565(f.hue, 225, 200);
+  uint16_t mainRaw = SWAP565(mainC), lightRaw = SWAP565(lightC);
+
+  // 转身到接近正对/背对镜头时，切换为正视图/后视图，避免鱼身变成一条细线
+  if (widthScale < 0.35f) {
+    drawFishTurnView(cx, cy, A, B, mainC, lightC, stripeC, f.wantDir < 0);
+    return;
+  }
+
+  // 把局部方块坐标映射到屏幕：先横向压缩（转身），再按俯仰角旋转，并对齐到偶数像素
+  auto place = [&](int bx, int by, int& px, int& py) {
+    float lx = (float)bx * BLK * widthScale;
+    float ly = (float)by * BLK;
+    px = iround(cx + lx * cosP - ly * sinP) & ~1;
+    py = iround(cy + lx * sinP + ly * cosP) & ~1;
+  };
+
+  float waveAmp = 2.2f + A * 0.12f;  // 尾巴行波摆幅（方块）
+
+  // 预计算形状常量（倒数避免逐格除法）
+  float invB = 1.0f / B;
+  float tx0 = -A * 1.62f, tx1 = -A * 0.72f;
+  float invTail = 1.0f / (tx1 - tx0);
+  float halfW = A * 0.62f, invHalfW = 1.0f / halfW;
+  float fx0 = -A * 0.45f, invFinRange = 1.0f / (A * 0.90f);
+
+  int range = (int)ceilf(A * 1.85f) + 1;
+  if (range > 46) range = 46;
+  int off = range + 1;
+
+  // 1. 计算区域网格（含 1 格外扩用于轮廓判断）
+  // 优化：先清零网格，再按身体/尾巴/鳍各自的包围范围填充，避免遍历整个方形网格
+  int gsize = 2 * range + 3;
+  for (int gy = 0; gy < gsize; gy++) {
+    memset(&s_fishGrid[gy * FISH_GRID_W], 0, (size_t)gsize);
+  }
+
+  // 1.1 身体椭圆：逐行用 sqrt 求半宽后直接填充整行
+  for (int by = -range; by <= range; by++) {
+    float ey = (float)by * invB;
+    if (fabsf(ey) > 1.0f) continue;
+    float hx = A * 0.98f * sqrtf(1.0f - ey * ey);
+    int xmax = (int)hx;
+    if (xmax > range) xmax = range;
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    for (int bx = -xmax; bx <= xmax; bx++) s_fishGrid[rowIdx + bx] = 1;
+  }
+
+  // 1.2 尾巴：仅遍历尾鳍包围范围，行波改用正弦查表（不再逐格调用 sinf）
+  int tailRows = (int)ceilf(B * 1.3f + waveAmp) + 1;
+  if (tailRows > range + 1) tailRows = range + 1;
+  int bxA = (int)floorf(fminf(tx0 * (float)dir, tx1 * (float)dir)) - 1;
+  int bxB = (int)ceilf(fmaxf(tx0 * (float)dir, tx1 * (float)dir)) + 1;
+  if (bxA < -range - 1) bxA = -range - 1;
+  if (bxB > range + 1) bxB = range + 1;
+  for (int by = -tailRows; by <= tailRows; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    float yf = (float)by;
+    for (int bx = bxA; bx <= bxB; bx++) {
+      if (s_fishGrid[rowIdx + bx] != 0) continue;
+      float xr = (float)bx * (float)dir;
+      if (xr > tx1 || xr < tx0) continue;
+      float u = (tx1 - xr) * invTail;
+      // 三角形尾鳍，尾尖浅凹形成轻微分叉；沿尾巴传播正弦波（尾根不动、尾尖摆幅最大）
+      float halfH = B * (0.30f + 0.95f * u);
+      int idx = ((int)((f.phase - u * 2.6f) * ANG_LUT_SCALE)) & 255;
+      float wave = (float)s_sinLut[idx] * (1.0f / 1024.0f) * waveAmp * u * u;
+      float ayt = fabsf(yf - wave);
+      float notch = B * (u - 0.62f);
+      if (ayt <= halfH && (notch <= 0.0f || ayt >= notch)) s_fishGrid[rowIdx + bx] = 2;
+    }
+  }
+
+  // 1.3 背鳍/腹鳍：同样只在鳍的包围范围内计算
+  int finY = (int)ceilf(B * 2.3f);
+  if (finY > range) finY = range;
+  if (angel) {
+    int finX = (int)ceilf(halfW);
+    if (finX > range) finX = range;
+    for (int by = -finY; by <= finY; by++) {
+      int rowIdx = (by + off) * FISH_GRID_W + off;
+      float yf = (float)by;
+      for (int bx = -finX; bx <= finX; bx++) {
+        if (s_fishGrid[rowIdx + bx] != 0) continue;
+        float xr = (float)bx * (float)dir;
+        float edge = 1.0f - fabsf(xr) * invHalfW;
+        if (yf < -B * 0.45f && yf >= -B * (0.55f + 1.55f * edge)) s_fishGrid[rowIdx + bx] = 3;
+        else if (yf > B * 0.45f && yf <= B * (0.55f + 1.45f * edge)) s_fishGrid[rowIdx + bx] = 3;
+      }
+    }
+  } else {
+    int bxLo = (int)floorf(fminf(fx0 * (float)dir, -fx0 * (float)dir)) - 1;
+    int bxHi = (int)ceilf(fmaxf(fx0 * (float)dir, -fx0 * (float)dir)) + 1;
+    if (bxLo < -range) bxLo = -range;
+    if (bxHi > range) bxHi = range;
+    for (int by = -finY; by <= 0; by++) {
+      int rowIdx = (by + off) * FISH_GRID_W + off;
+      float yf = (float)by;
+      for (int bx = bxLo; bx <= bxHi; bx++) {
+        if (s_fishGrid[rowIdx + bx] != 0) continue;
+        float xr = (float)bx * (float)dir;
+        if (xr < fx0 || xr > -fx0) continue;
+        float u = (xr - fx0) * invFinRange;
+        float peak = 1.0f - fabsf(u - 0.35f) * (1.0f / 0.65f);
+        if (peak > 0.0f && yf < -B * 0.55f && yf >= -B * (0.65f + 1.05f * peak)) s_fishGrid[rowIdx + bx] = 3;
+      }
+    }
+  }
+
+  // 2. 按网格绘制像素块（霓虹描边 + 半透明鱼身）
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    for (int bx = -range; bx <= range; bx++) {
+      int idx = rowIdx + bx;
+      uint8_t reg = (uint8_t)s_fishGrid[idx];
+      if (reg == 0) continue;
+      bool edge = (s_fishGrid[idx - 1] == 0) || (s_fishGrid[idx + 1] == 0) ||
+                  (s_fishGrid[idx - FISH_GRID_W] == 0) || (s_fishGrid[idx + FISH_GRID_W] == 0);
+      int px, py;
+      place(bx, by, px, py);
+      if (edge) {
+        // 霓虹描边：每 4 格一处高亮
+        uint16_t ec = (((bx * dir + by) & 3) == 0) ? lightRaw : mainRaw;
+        putBlockRaw(px, py, ec);
+      } else if (reg == 1) {
+        // 半透明鱼身：背部偏亮、腹部偏暗，带竖向浅色花斑
+        float ey = (float)by * invB;
+        uint16_t c;
+        uint8_t alpha;
+        if (ey < -0.25f) { c = lightC; alpha = 70; }
+        else if (ey > 0.35f) { c = stripeC; alpha = 95; }
+        else { c = mainC; alpha = 78; }
+        int band = (int)floorf(((float)(bx * dir) + A) * 0.5f);
+        if ((band & 3) == 1 && fabsf(ey) < 0.72f) { c = lightC; alpha = 120; }
+        putBlockAlpha(px, py, c, alpha);
+      } else if (reg == 2) {
+        // 半透明尾鳍，带少量条纹
+        uint16_t tc = mainC;
+        uint8_t ta = 70;
+        if (((bx * dir + by * 2) & 3) == 0) { tc = stripeC; ta = 105; }
+        putBlockAlpha(px, py, tc, ta);
+      } else {
+        // 半透明背鳍/腹鳍
+        putBlockAlpha(px, py, stripeC, 60);
+      }
+    }
+  }
+
+  // 眼睛：2x2 方块白色眼白 + 深色瞳孔
+  int eBase = iround(A * 0.55f) * dir;
+  int eyeBy = iround(-B * 0.25f);
+  uint16_t whiteRaw = SWAP565(RGB565(248, 251, 255));
+  uint16_t pupilRaw = SWAP565(RGB565(10, 12, 20));
+  int ex1, ey1, ex2, ey2, ex3, ey3, ex4, ey4;
+  place(eBase, eyeBy, ex1, ey1);
+  place(eBase + dir, eyeBy, ex2, ey2);
+  place(eBase, eyeBy + 1, ex3, ey3);
+  place(eBase + dir, eyeBy + 1, ex4, ey4);
+  putBlockRaw(ex1, ey1, whiteRaw);
+  putBlockRaw(ex2, ey2, whiteRaw);
+  putBlockRaw(ex3, ey3, whiteRaw);
+  putBlockRaw(ex4, ey4, pupilRaw);
+}
+
+/**
+ * 绘制鱼缸画面到画布（像素风，性能优化版）
+ * 背景按水质缓存行颜色，沙底/水草/鱼群全部使用原始字节序直接写入
+ */
+void fishRender(uint32_t nowMs) {
+  (void)nowMs;
+  if (fb == nullptr) return;
+
+  // ---- 1. 背景：深海蓝渐变，水质差时混入浑浊黄绿色（按水质缓存）----
+  static uint16_t s_bgRaw[SCREEN_H];
+  static uint8_t s_bgMurk = 255;
+  uint16_t murkC = RGB565(58, 62, 26);
+  uint8_t murk = (uint8_t)((100.0f - s_water) * 0.55f);
+  if (murk != s_bgMurk) {
+    uint16_t topC = RGB565(3, 6, 16);
+    uint16_t botC = RGB565(8, 26, 58);
+    for (int y = 0; y < SCREEN_H; y++) {
+      uint8_t t = (uint8_t)(y * 255 / (SCREEN_H - 1));
+      uint16_t c = mix565(topC, botC, t);
+      if (murk > 0) c = mix565(c, murkC, murk);
+      s_bgRaw[y] = SWAP565(c);
+    }
+    s_bgMurk = murk;
+  }
+  for (int y = 0; y < SCREEN_H; y++) {
+    uint32_t v = ((uint32_t)s_bgRaw[y] << 16) | s_bgRaw[y];
+    uint32_t* p = (uint32_t*)(fb + y * SCREEN_W);
+    for (int x = 0; x < SCREEN_W / 2; x++) p[x] = v;
+  }
+
+  // ---- 2. 水草（预计算 + 查表摆动）----
+  drawPlants(murk, murkC);
+
+  // ---- 3. 沙底（像素噪点 + 鹅卵石）----
+  drawSand(murk, murkC);
+
+  // ---- 4. 气泡：亮青色空心圆环 ----
+  drawBubbles();
+
+  // ---- 5. 鱼食：橙色像素颗粒 ----
+  for (int i = 0; i < MAX_PELLETS; i++) {
+    const Pellet& p = s_pellets[i];
+    if (!p.active) continue;
+    uint16_t c = SWAP565(p.settled ? RGB565(150, 100, 46) : RGB565(255, 168, 58));
+    int px = ((int)p.x) & ~1;
+    int py = ((int)p.y) & ~1;
+    putBlockRaw(px - 1, py - 1, c);
+    if (!p.settled) putBlockRaw(px - 1, py - 3, SWAP565(RGB565(255, 220, 140)));
+  }
+
+  // ---- 6. 鱼卵：像素风粉色菱形，呼吸式闪烁 ----
+  for (int i = 0; i < MAX_EGGS; i++) {
+    const Egg& e = s_eggs[i];
+    if (!e.active) continue;
+    float pulse = 0.5f + 0.5f * sinf(s_time * 5.0f + e.x * 0.1f);
+    int r = 3 + (int)(pulse * 2.0f + 0.5f);
+    uint16_t cEdge = SWAP565(RGB565(196, 76, 138));
+    uint16_t cBody = SWAP565(RGB565(255, 150, 205));
+    uint16_t cCore = SWAP565(RGB565(255, 228, 242));
+    int cx = ((int)e.x) & ~1;
+    int cy = ((int)e.y) & ~1;
+    for (int dy = -r; dy <= r; dy += 2) {
+      int half = r - abs(dy);
+      for (int dx = -half; dx <= half; dx += 2) {
+        uint16_t c = cBody;
+        if (abs(dx) == half || abs(dy) == r) c = cEdge;
+        if (dx == 0 && dy == 0) c = cCore;
+        putBlockRaw(cx + dx, cy + dy, c);
+      }
+    }
+  }
+
+  // ---- 7. 鱼群 ----
+  for (int i = 0; i < MAX_FISH; i++) {
+    if (s_fish[i].active) drawFish(s_fish[i]);
+  }
+
+  // ---- 8. 顶部水面（最后绘制，遮住鱼/鱼食/气泡越过水面的部分，随重力倾斜 + 动态波浪）----
+  drawWaterSurface();
+}
