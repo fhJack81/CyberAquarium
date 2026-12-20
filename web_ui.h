@@ -160,7 +160,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
   <section class="card wide">
     <h2>图片显示</h2>
     <div class="hint" id="picState">正在检查图片...</div>
-    <div class="field"><label>选择图片（任意尺寸，可拖动 / 缩放调整屏幕显示范围）</label><input type="file" id="picFile" accept="image/*"></div>
+    <div class="field"><label>选择图片或 GIF 动图（任意尺寸，可拖动 / 缩放调整屏幕显示范围）</label><input type="file" id="picFile" accept="image/*"></div>
     <div id="picEditor" class="pic-editor" style="display:none">
       <canvas id="picCanvas" width="300" height="300"></canvas>
       <div class="row"><label>图片缩放</label><input type="range" id="picZoom" min="50" max="300" step="1" value="100"><span class="val" id="v_picZoom">100%</span></div>
@@ -171,7 +171,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <button class="btn primary" onclick="uploadPic()">上传并显示</button>
       <button class="btn danger" onclick="deletePic()">删除图片</button>
     </div>
-    <div class="hint">图片按上方范围框裁剪并转换为 240x240 RGB565 后上传到设备闪存，静态展示；单击功能键或上方「场景」按钮可在 鱼缸 / 烟花 / 图片 之间切换。</div>
+    <div class="hint">静态图按上方范围框裁剪并转换为 240x240 RGB565 后上传，静态展示；GIF 动图会解析全部帧，转为 240x240 全局 256 色调色板 + RLE 压缩后循环播放（体积超出闪存容量时自动抽帧）。单击功能键或上方「场景」按钮可在 鱼缸 / 烟花 / 图片 之间切换。</div>
   </section>
 
   <section class="card">
@@ -286,6 +286,349 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
 <script>
 var st=null, dragging=null, q={}, qTimer=null, lastOk=0, dirty={};
 function $(id){return document.getElementById(id);}
+/* ============ GIF 解析 + 转码模块（纯浏览器端，无外部依赖） ============ */
+var picIsGif=false, picGifFrames=[], picFrameDelays=[]; // GIF 解析缓存（帧 RGBA + 延时 ms）
+var GIF_MAX_FRAMES=200; // 单次最多解析帧数，防止超大 GIF 占满内存
+var GIF_HDR=32, GIF_TABLE_BASE=548; // 与设备端格式常量一致：32 头 + 4 元信息 + 512 调色板
+
+// 解析 GIF 字节流为若干帧：返回 {width,height,frames:[{rgba,w,h,delayMs}]}
+function parseGif(buffer){
+  var b=new Uint8Array(buffer), p=0, n=b.length;
+  function u8(){ if(p>=n) throw 'GIF 数据不完整'; return b[p++]; }
+  function u16(){ if(p+2>n) throw 'GIF 数据不完整'; var v=b[p]|(b[p+1]<<8); p+=2; return v; }
+  if(n<13) throw 'GIF 数据太短';
+  var sig=String.fromCharCode(b[0],b[1],b[2],b[3],b[4],b[5]);
+  if(sig!=='GIF87a'&&sig!=='GIF89a') throw '不是有效的 GIF 文件';
+  p=6;
+  var W=u16(), H=u16();
+  if(W<=0||H<=0||W>1024||H>1024) throw 'GIF 尺寸超出支持范围（最大 1024x1024）';
+  var packed=u8(); u8(); u8(); // packed / 背景色索引 / 像素宽高比
+  var gct=null;
+  if(packed&0x80){ var gsz=1<<((packed&7)+1); gct=b.subarray(p,p+gsz*3); p+=gsz*3; }
+  var canvas=new Uint8ClampedArray(W*H*4); // 合成画布，初始全透明
+  var frames=[];
+  var gceDelay=0, gceDisposal=0, gceTrans=-1, gceHasTrans=false;
+  // 读取若干子块并拼成完整字节数组
+  function readSubBlocks(){
+    var chunks=[], total=0;
+    while(true){
+      if(p>=n) break;
+      var sz=b[p++]; if(sz===0) break;
+      if(p+sz>n) sz=n-p;
+      chunks.push(b.subarray(p,p+sz)); total+=sz; p+=sz;
+    }
+    var out=new Uint8Array(total), o=0;
+    for(var i=0;i<chunks.length;i++){ out.set(chunks[i],o); o+=chunks[i].length; }
+    return out;
+  }
+  // 跳过子块（注释/应用扩展等）
+  function skipSubBlocks(){
+    while(true){
+      if(p>=n) break;
+      var sz=b[p++]; if(sz===0) break;
+      p+=sz; if(p>n) p=n;
+    }
+  }
+  // LZW 解码：返回长度为 pixelCount 的索引数组
+  function lzwDecode(minCodeSize, data, pixelCount){
+    var clearCode=1<<minCodeSize, endCode=clearCode+1;
+    var codeSize=minCodeSize+1, nextCode=endCode+1;
+    var dict=new Array(clearCode);
+    for(var i=0;i<clearCode;i++) dict[i]=[i];
+    dict[clearCode]=[];
+    var bitPos=0, totalBits=data.length*8;
+    function readCode(){
+      if(bitPos+codeSize>totalBits) return -1;
+      var v=0;
+      for(var i=0;i<codeSize;i++){
+        var bp=bitPos+i;
+        v|=((data[bp>>3]>>(bp&7))&1)<<i;
+      }
+      bitPos+=codeSize;
+      return v;
+    }
+    var out=new Uint8Array(pixelCount), oi=0, prev=null;
+    while(oi<pixelCount){
+      var code=readCode(); if(code<0) break;
+      if(code===clearCode){
+        codeSize=minCodeSize+1; nextCode=endCode+1;
+        dict.length=endCode+1; prev=null; continue;
+      }
+      if(code===endCode) break;
+      var entry;
+      if(code<nextCode && dict[code]) entry=dict[code];
+      else if(code===nextCode && prev){ entry=prev.concat(prev[0]); }
+      else break;
+      for(var k=0;k<entry.length && oi<pixelCount;k++) out[oi++]=entry[k];
+      if(prev){
+        if(nextCode<4096) dict[nextCode++]=prev.concat(entry[0]);
+        if(nextCode===(1<<codeSize) && codeSize<12) codeSize++;
+      }
+      prev=entry;
+    }
+    return out;
+  }
+  while(p<n){
+    var block=b[p++];
+    if(block===0x21){ // 扩展块
+      var label=u8();
+      if(label===0xF9){ // 图形控制扩展（延时/透明色/处置方式）
+        var sz=u8();
+        if(sz>=4 && p+4<=n){
+          var pk=b[p], dly=b[p+1]|(b[p+2]<<8), ti=b[p+3];
+          gceDisposal=(pk>>2)&7;
+          gceHasTrans=(pk&1)!==0;
+          gceTrans=ti;
+          gceDelay=dly*10;
+          if(gceDelay<=0) gceDelay=100; // 0 延时按浏览器习惯视作 100ms
+        }
+        p+=sz;
+        if(p<n && b[p]===0) p++;
+      } else {
+        skipSubBlocks();
+      }
+    } else if(block===0x2C){ // 图像描述符
+      var ix=u16(), iy=u16(), iw=u16(), ih=u16(), ipk=u8();
+      var lct=null;
+      if(ipk&0x80){ var lsz=1<<((ipk&7)+1); lct=b.subarray(p,p+lsz*3); p+=lsz*3; }
+      var colorTable=lct||gct;
+      var minCodeSize=u8();
+      var imgData=readSubBlocks();
+      var idx=lzwDecode(minCodeSize, imgData, iw*ih);
+      var saved=(gceDisposal===3)?new Uint8ClampedArray(canvas):null;
+      // 把一行源像素合成到画布
+      function putRow(srow, dy){
+        var cy=iy+dy; if(cy<0||cy>=H) return;
+        var rowOff=srow*iw;
+        for(var x=0;x<iw;x++){
+          var cxp=ix+x; if(cxp<0||cxp>=W) continue;
+          var k=idx[rowOff+x];
+          if(gceHasTrans && k===gceTrans) continue;
+          var di=(cy*W+cxp)*4;
+          if(colorTable && k*3+2<colorTable.length){
+            canvas[di]=colorTable[k*3]; canvas[di+1]=colorTable[k*3+1]; canvas[di+2]=colorTable[k*3+2]; canvas[di+3]=255;
+          } else {
+            canvas[di]=0; canvas[di+1]=0; canvas[di+2]=0; canvas[di+3]=0;
+          }
+        }
+      }
+      if(ipk&0x40){ // 隔行扫描
+        var ps=[0,4,2,1], pst=[8,8,4,2], sr=0;
+        for(var pass=0;pass<4;pass++){
+          for(var dy=ps[pass]; dy<ih; dy+=pst[pass]){ putRow(sr++, dy); }
+        }
+      } else {
+        for(var dy=0; dy<ih; dy++) putRow(dy, dy);
+      }
+      // 记录当前合成画面为一帧
+      frames.push({rgba:new Uint8ClampedArray(canvas), w:W, h:H, delayMs:gceDelay||100});
+      if(frames.length>=GIF_MAX_FRAMES) break;
+      // 按处置方式更新画布，供下一帧合成使用
+      if(gceDisposal===2){
+        var y0=Math.max(0,iy), y1=Math.min(H,iy+ih), x0=Math.max(0,ix), x1=Math.min(W,ix+iw);
+        for(var yy=y0; yy<y1; yy++){
+          for(var xx=x0; xx<x1; xx++){
+            var di=(yy*W+xx)*4; canvas[di]=0; canvas[di+1]=0; canvas[di+2]=0; canvas[di+3]=0;
+          }
+        }
+      } else if(gceDisposal===3 && saved){
+        canvas.set(saved);
+      }
+      gceDelay=0; gceDisposal=0; gceHasTrans=false; gceTrans=-1;
+    } else if(block===0x3B){ // 文件结束
+      break;
+    } else {
+      break; // 未知块，停止解析
+    }
+  }
+  if(frames.length===0) throw 'GIF 中没有可用帧';
+  return {width:W, height:H, frames:frames};
+}
+
+// 中位切分量化：把抽样颜色（0xRRGGBB）切分成 colorCount 色调色板
+function medianCut(samples, colorCount){
+  var buckets=[samples];
+  while(buckets.length<colorCount){
+    var best=-1, bestRange=-1, bestCh=0;
+    for(var i=0;i<buckets.length;i++){
+      var bk=buckets[i]; if(bk.length<2) continue;
+      var mnR=255,mnG=255,mnB=255,mxR=0,mxG=0,mxB=0;
+      for(var j=0;j<bk.length;j++){
+        var v=bk[j], r=(v>>16)&255, g=(v>>8)&255, b=v&255;
+        if(r<mnR)mnR=r; if(r>mxR)mxR=r;
+        if(g<mnG)mnG=g; if(g>mxG)mxG=g;
+        if(b<mnB)mnB=b; if(b>mxB)mxB=b;
+      }
+      var rr=mxR-mnR, rg=mxG-mnG, rb=mxB-mnB;
+      var range=Math.max(rr,rg,rb);
+      if(range>bestRange){ bestRange=range; best=i; bestCh=(rr>=rg&&rr>=rb)?0:((rg>=rb)?1:2); }
+    }
+    if(best<0 || bestRange<=0) break;
+    var bk=buckets[best], ch=bestCh;
+    bk.sort(function(a,b){ return ((a>>(16-ch*8))&255)-((b>>(16-ch*8))&255); });
+    var mid=bk.length>>1;
+    buckets.splice(best,1,bk.slice(0,mid),bk.slice(mid));
+  }
+  var pal=[];
+  for(var i=0;i<buckets.length;i++){
+    var bk=buckets[i], sr=0,sg=0,sb=0;
+    for(var j=0;j<bk.length;j++){
+      var v=bk[j]; sr+=(v>>16)&255; sg+=(v>>8)&255; sb+=v&255;
+    }
+    var len=bk.length||1;
+    pal.push([Math.round(sr/len), Math.round(sg/len), Math.round(sb/len)]);
+  }
+  while(pal.length<colorCount) pal.push(pal[pal.length-1]||[0,0,0]);
+  return pal;
+}
+
+// 构建 RGB -> 调色板索引映射函数（用 15 位颜色查找缓存加速）
+function buildIndexMapper(pal){
+  var cache=new Int16Array(32768); cache.fill(-1);
+  var pr=[],pg=[],pb=[];
+  for(var i=0;i<pal.length;i++){ pr.push(pal[i][0]); pg.push(pal[i][1]); pb.push(pal[i][2]); }
+  return function(r,g,b){
+    var key=((r>>3)<<10)|((g>>3)<<5)|(b>>3);
+    var idx=cache[key];
+    if(idx>=0) return idx;
+    var best=0, bestD=1e9;
+    for(var k=0;k<pr.length;k++){
+      var dr=r-pr[k], dg=g-pg[k], db=b-pb[k];
+      var d=dr*dr+dg*dg+db*db;
+      if(d<bestD){ bestD=d; best=k; if(d===0) break; }
+    }
+    cache[key]=best;
+    return best;
+  };
+}
+
+// RLE 压缩索引帧：控制字节 c<128 表示后接 c+1 个字面量像素；c>=128 表示后接 1 个索引并重复 (c-128+2) 次
+function rleEncode(idx){
+  var out=[], lit=[];
+  function flushLit(){
+    var off=0;
+    while(off<lit.length){
+      var n=Math.min(128, lit.length-off);
+      out.push(n-1);
+      for(var i=0;i<n;i++) out.push(lit[off+i]);
+      off+=n;
+    }
+    lit.length=0;
+  }
+  var i=0, len=idx.length;
+  while(i<len){
+    var j=i+1; while(j<len && idx[j]===idx[i]) j++;
+    var run=j-i;
+    if(run>=3){
+      flushLit();
+      var v=idx[i];
+      while(run>=3){
+        var n=Math.min(129, run);
+        // 避免切分后剩余 1~2 个像素（重复标记最小只能表示 3 个），
+        // 否则会生成 <128 的控制字节被解码端误判为字面量控制导致整帧错位
+        if(run-n>0 && run-n<3) n=run-3;
+        out.push(128+n-2); out.push(v);
+        run-=n;
+      }
+      // 剩余 1~2 个像素退回字面量缓冲
+      for(var k=0;k<run;k++) lit.push(v);
+      if(lit.length>=128) flushLit();
+      i=j;
+    } else {
+      for(var k=0;k<run;k++) lit.push(idx[i]);
+      if(lit.length>=128) flushLit();
+      i=j;
+    }
+  }
+  flushLit();
+  return new Uint8Array(out);
+}
+
+// 复用的转码画布：把一帧原始 RGBA 按当前缩放/偏移渲染为 240x240 RGBA
+var _gifSrcCanvas=null, _gifDstCanvas=null;
+function renderGifFrameTo240(frame){
+  if(!_gifSrcCanvas){
+    _gifSrcCanvas=document.createElement('canvas');
+    _gifDstCanvas=document.createElement('canvas'); _gifDstCanvas.width=240; _gifDstCanvas.height=240;
+  }
+  if(_gifSrcCanvas.width!==frame.w) _gifSrcCanvas.width=frame.w;
+  if(_gifSrcCanvas.height!==frame.h) _gifSrcCanvas.height=frame.h;
+  var sctx=_gifSrcCanvas.getContext('2d');
+  sctx.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.w, frame.h), 0, 0);
+  var dctx=_gifDstCanvas.getContext('2d');
+  dctx.fillStyle='#000'; dctx.fillRect(0,0,240,240);
+  var s=picBase*picScale, w=frame.w*s, h=frame.h*s;
+  dctx.drawImage(_gifSrcCanvas, 120+picX-w/2, 120+picY-h/2, w, h);
+  return dctx.getImageData(0,0,240,240).data;
+}
+
+// 把 RLE 帧数据补齐到 4 字节边界：保证设备端所有 flash 读取的偏移与长度都 4 字节对齐
+// （尾部补 0 不会被设备端消费：解码在输出满 240*240 像素时即结束）
+function padRle4(u8){
+  var pad=(4-(u8.length&3))&3;
+  if(pad===0) return u8;
+  var out=new Uint8Array(u8.length+pad);
+  out.set(u8,0);
+  return out;
+}
+
+// 抽帧：保留偶数帧并把延时翻倍，保持总时长不变
+function dropHalfFrames(list){
+  var out=[];
+  for(var i=0;i<list.length;i+=2){
+    var it=list[i];
+    out.push({rle:it.rle, delay:Math.min(65535, it.delay*2)});
+  }
+  return out;
+}
+
+// 组装动画二进制（与设备端 CAIM002A 格式一致）；超容量时自动均匀抽帧
+function buildGifBinary(frameCount, getFrame, delays, palette, capacity){
+  var map=buildIndexMapper(palette);
+  var list=[];
+  for(var i=0;i<frameCount;i++){
+    var d=getFrame(i);
+    var idx=new Uint8Array(240*240);
+    for(var p=0, q=0; p<d.length; p+=4, q++) idx[q]=map(d[p], d[p+1], d[p+2]);
+    var rle=padRle4(rleEncode(idx));
+    var delay=Math.max(80, Math.min(60000, Math.round(delays[i]||100)));
+    list.push({rle:rle, delay:delay});
+  }
+  function totalOf(arr){ var t=GIF_TABLE_BASE + arr.length*8; for(var i=0;i<arr.length;i++) t+=arr[i].rle.length; return t; }
+  var trimmed=false;
+  while(list.length>120){ list=dropHalfFrames(list); trimmed=true; }
+  while(list.length>1 && totalOf(list)>capacity){ list=dropHalfFrames(list); trimmed=true; }
+  if(totalOf(list)>capacity) return null;
+  var n=list.length, dataStart=GIF_TABLE_BASE + n*8, total=dataStart;
+  for(var i=0;i<n;i++) total+=list[i].rle.length;
+  var out=new Uint8Array(total), w=0;
+  var magic='CAIM002A';
+  for(var i=0;i<8;i++) out[w++]=magic.charCodeAt(i);
+  out[w++]=total>>>24; out[w++]=(total>>>16)&255; out[w++]=(total>>>8)&255; out[w++]=total&255;
+  w+=20; // 保留区
+  // 元信息：uint16 paletteCount + uint16 frameCount（均为大端）
+  out[w++]=(palette.length>>>8)&255; out[w++]=palette.length&255;
+  out[w++]=(n>>>8)&255; out[w++]=n&255;
+  var palFull=palette.slice();
+  while(palFull.length<256) palFull.push(palFull[palFull.length-1]||[0,0,0]);
+  for(var i=0;i<256;i++){
+    var c=palFull[i];
+    var v=((c[0]&0xF8)<<8)|((c[1]&0xFC)<<3)|(c[2]>>3);
+    out[w++]=(v>>8)&255; out[w++]=v&255;
+  }
+  var off=dataStart;
+  for(var i=0;i<n;i++){
+    out[w++]=off>>>24; out[w++]=(off>>>16)&255; out[w++]=(off>>>8)&255; out[w++]=off&255;
+    var sz=list[i].rle.length;
+    out[w++]=(sz>>>8)&255; out[w++]=sz&255;
+    var dl=list[i].delay;
+    out[w++]=(dl>>>8)&255; out[w++]=dl&255;
+    off+=sz;
+  }
+  for(var i=0;i<n;i++){ out.set(list[i].rle, w); w+=list[i].rle.length; }
+  var dur=0; for(var i=0;i<n;i++) dur+=list[i].delay;
+  return {data:out, frames:n, trimmed:trimmed, durationMs:dur};
+}
 // 更新滑块轨道的蓝色已填充比例
 function fillRange(el){
   var min=parseFloat(el.min)||0, max=parseFloat(el.max)||100, v=parseFloat(el.value)||0;
@@ -427,26 +770,67 @@ function resetPicView(){
   fillRange(el);
   drawPicPreview();
 }
-// 选择文件后解码图片并显示范围框编辑器（不自动上传）
+// 选择文件后解码图片/GIF 并显示范围框编辑器（不自动上传）
 function loadPicFile(){
   var input=$('picFile');
   if(!input.files||input.files.length===0) return;
   var file=input.files[0];
-  var img=new Image();
-  var url=URL.createObjectURL(file);
-  img.onload=function(){
-    picImg=img;
-    picBase=Math.max(PIC_BOX/img.width,PIC_BOX/img.height);
-    picScale=1; picX=0; picY=0;
-    URL.revokeObjectURL(url);
-    var el=$('picZoom');
-    el.value=100; $('v_picZoom').textContent='100%';
-    fillRange(el);
-    $('picEditor').style.display='block';
-    drawPicPreview();
-  };
-  img.onerror=function(){ URL.revokeObjectURL(url); toast('图片解析失败'); };
-  img.src=url;
+  var name=(file.name||'').toLowerCase();
+  var isGif=(name.length>4 && name.slice(-4)==='.gif') || file.type==='image/gif';
+  picIsGif=false; picGifFrames=[]; picFrameDelays=[];
+  if(isGif){
+    toast('正在解析 GIF...');
+    var reader=new FileReader();
+    reader.onload=function(){
+      try{
+        var g=parseGif(reader.result);
+        picGifFrames=g.frames;
+        picFrameDelays=[];
+        for(var i=0;i<g.frames.length;i++) picFrameDelays.push(g.frames[i].delayMs);
+        var f0=g.frames[0];
+        // 用第一帧生成预览图，供现有预览/缩放逻辑复用
+        var tmp=document.createElement('canvas'); tmp.width=f0.w; tmp.height=f0.h;
+        tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f0.rgba), f0.w, f0.h), 0, 0);
+        var img=new Image();
+        img.onload=function(){
+          picIsGif=true;
+          picImg=img;
+          picBase=Math.max(PIC_BOX/img.width,PIC_BOX/img.height);
+          picScale=1; picX=0; picY=0;
+          var el=$('picZoom');
+          el.value=100; $('v_picZoom').textContent='100%';
+          fillRange(el);
+          $('picEditor').style.display='block';
+          drawPicPreview();
+          var total=0; for(var i=0;i<picFrameDelays.length;i++) total+=picFrameDelays[i];
+          toast('GIF 解析完成：'+picGifFrames.length+' 帧 / '+(total/1000).toFixed(1)+'s');
+        };
+        img.onerror=function(){ toast('GIF 预览生成失败'); };
+        img.src=tmp.toDataURL('image/png');
+      }catch(e){
+        picIsGif=false; picGifFrames=[]; picFrameDelays=[];
+        toast('GIF 解析失败：'+(e&&e.message?e.message:e));
+      }
+    };
+    reader.onerror=function(){ toast('文件读取失败'); };
+    reader.readAsArrayBuffer(file);
+  } else {
+    var img=new Image();
+    var url=URL.createObjectURL(file);
+    img.onload=function(){
+      picImg=img;
+      picBase=Math.max(PIC_BOX/img.width,PIC_BOX/img.height);
+      picScale=1; picX=0; picY=0;
+      URL.revokeObjectURL(url);
+      var el=$('picZoom');
+      el.value=100; $('v_picZoom').textContent='100%';
+      fillRange(el);
+      $('picEditor').style.display='block';
+      drawPicPreview();
+    };
+    img.onerror=function(){ URL.revokeObjectURL(url); toast('图片解析失败'); };
+    img.src=url;
+  }
 }
 // 绑定图片范围框的拖动、滚轮缩放、滑块缩放与文件选择事件
 function bindPicEditor(){
@@ -479,33 +863,69 @@ function bindPicEditor(){
   });
   $('picFile').addEventListener('change',loadPicFile);
 }
-// 图片上传：按当前范围框的缩放与偏移渲染为 240x240，转 RGB565 大端字节序后流式上传
+// 图片/GIF 上传：静态图转 RGB565，GIF 转全局 256 色索引 + RLE 动画二进制
 var picBusy=false;
 function uploadPic(){
   if(picBusy) return;
   if(!picImg){ toast('请先选择图片'); return; }
   picBusy=true;
   try{
-    var c=document.createElement('canvas'); c.width=240; c.height=240;
-    var ctx=c.getContext('2d');
-    ctx.fillStyle='#000'; ctx.fillRect(0,0,240,240);
-    var s=picBase*picScale, w=picImg.width*s, h=picImg.height*s;
-    ctx.drawImage(picImg,120+picX-w/2,120+picY-h/2,w,h);
-    var d=ctx.getImageData(0,0,240,240).data;
-    var out=new Uint8Array(240*240*2),o=0;
-    for(var i=0;i<d.length;i+=4){
-      var v=((d[i]&0xF8)<<8)|((d[i+1]&0xFC)<<3)|(d[i+2]>>3);
-      out[o++]=v>>8; out[o++]=v&0xFF;
+    if(picIsGif && picGifFrames.length>0){
+      var n=picGifFrames.length;
+      toast('正在处理 GIF（'+n+' 帧）...');
+      // 第一遍：抽样收集所有帧颜色（最多 30000 个样本）
+      var samples=[];
+      var totalPix=n*240*240;
+      var stride=Math.max(1, Math.ceil(totalPix/30000));
+      for(var i=0;i<n;i++){
+        var rgba=renderGifFrameTo240(picGifFrames[i]);
+        for(var p=0;p<rgba.length && samples.length<30000;p+=4*stride){
+          samples.push((rgba[p]<<16)|(rgba[p+1]<<8)|rgba[p+2]);
+        }
+      }
+      var palette=medianCut(samples.length?samples:[[0,0,0]],256);
+      // 第二遍：逐帧转索引 + RLE 压缩并组装二进制（超容量自动抽帧）
+      var capacity=(st&&st.status&&st.status.partitionSize)?st.status.partitionSize:(1024*1024);
+      var result=buildGifBinary(n, function(i){ return renderGifFrameTo240(picGifFrames[i]); }, picFrameDelays, palette, capacity);
+      if(!result){ picBusy=false; toast('GIF 体积超出存储容量，请换更短的 GIF'); return; }
+      var out=result.data;
+      toast((result.trimmed?'体积超限已自动抽帧，':'')+result.frames+' 帧 / '+(out.length/1024).toFixed(0)+'KB，上传中...');
+      var fd2=new FormData();
+      fd2.append('file',new Blob([out],{type:'application/octet-stream'}),'gif.anim');
+      fetch('/api/image?size='+out.length,{method:'POST',body:fd2}).then(function(r){return r.json();}).then(function(r){
+        picBusy=false;
+        if(r&&r.ok){ toast('GIF 已上传：'+r.frames+' 帧循环播放'); markDirty('scene',2); refresh(); }
+        else { toast('上传失败：'+(r&&r.msg?r.msg:'数据无效')); }
+      }).catch(function(){ picBusy=false; toast('上传失败，请检查连接'); });
+    } else {
+      var c=document.createElement('canvas'); c.width=240; c.height=240;
+      var ctx=c.getContext('2d');
+      ctx.fillStyle='#000'; ctx.fillRect(0,0,240,240);
+      var s=picBase*picScale, w=picImg.width*s, h=picImg.height*s;
+      ctx.drawImage(picImg,120+picX-w/2,120+picY-h/2,w,h);
+      var d=ctx.getImageData(0,0,240,240).data;
+      var payload=new Uint8Array(240*240*2),o=0;
+      for(var i=0;i<d.length;i+=4){
+        var v=((d[i]&0xF8)<<8)|((d[i+1]&0xFC)<<3)|(d[i+2]>>3);
+        payload[o++]=v>>8; payload[o++]=v&0xFF;
+      }
+      // 组装新静态图格式：32 字节固定头 + 115200 字节 RGB565
+      var out=new Uint8Array(GIF_HDR+payload.length);
+      var magic='CAIM001S';
+      for(var i=0;i<8;i++) out[i]=magic.charCodeAt(i);
+      var total=out.length;
+      out[8]=total>>>24; out[9]=(total>>>16)&255; out[10]=(total>>>8)&255; out[11]=total&255;
+      out.set(payload,GIF_HDR);
+      var fd=new FormData();
+      fd.append('file',new Blob([out],{type:'application/octet-stream'}),'pic.raw');
+      toast('正在上传...');
+      fetch('/api/image?size='+out.length,{method:'POST',body:fd}).then(function(r){return r.json();}).then(function(r){
+        picBusy=false;
+        if(r&&r.ok){ toast('图片已上传并显示'); markDirty('scene',2); refresh(); }
+        else { toast('上传失败：'+(r&&r.msg?r.msg:'数据无效')); }
+      }).catch(function(){ picBusy=false; toast('上传失败，请检查连接'); });
     }
-    var fd=new FormData();
-    fd.append('file',new Blob([out],{type:'application/octet-stream'}),'pic.raw');
-    toast('正在上传...');
-    fetch('/api/image',{method:'POST',body:fd}).then(function(r){return r.json();}).then(function(r){
-      picBusy=false;
-      if(r&&r.ok){ toast('图片已上传并显示'); markDirty('scene',2); refresh(); }
-      else { toast('上传失败：'+(r&&r.msg?r.msg:'数据无效')); }
-    }).catch(function(){ picBusy=false; toast('上传失败，请检查连接'); });
-  }catch(e){ picBusy=false; toast('图片处理失败'); }
+  }catch(e){ picBusy=false; toast('图片处理失败：'+(e&&e.message?e.message:e)); }
 }
 // 删除设备上已保存的图片
 function deletePic(){
@@ -547,7 +967,10 @@ function updateStateUI(){
   bw.className=stt.waterQuality<30?'low':'';
   $('stFed').textContent=stt.fedCount+' 次';
   $('eggState').textContent=stt.eggCount>0?('鱼卵 '+stt.eggCount+' 枚 · 最近 '+stt.eggRemainSec+'s'):'暂无鱼卵';
-  $('picState').textContent=stt.hasImage?'已保存图片（240x240 RGB565，静态展示）':'尚未上传图片';
+  if(stt.hasImage){
+    if(stt.picAnimated){ $('picState').textContent='GIF 动画：'+stt.picFrames+' 帧 · '+(stt.picDurationMs/1000).toFixed(1)+'s · 循环播放'; }
+    else{ $('picState').textContent='已保存静态图片（240x240 RGB565）'; }
+  } else { $('picState').textContent='尚未上传图片'; }
   // 顶部状态胶囊
   pill('pillConn','设备在线','ok');
   pill('pillSensor',stt.sensorOk?'震动传感器在线':'未检测到震动传感器',stt.sensorOk?'ok':'bad');

@@ -89,7 +89,14 @@ static String buildStateJson() {
   st["staIp"] = rt.staIp;
   st["heap"] = ESP.getFreeHeap();
   st["fw"] = FW_VERSION;
-  st["hasImage"] = pictureExists();
+  // 图片/动画元数据与数据分区容量（网页端上传 GIF 前据此估算体积）
+  PictureMeta pmeta = pictureGetMeta();
+  st["hasImage"] = pmeta.valid;
+  st["picAnimated"] = pmeta.animated;
+  st["picFrames"] = pmeta.frames;
+  st["picDurationMs"] = pmeta.durationMs;
+  st["picBytes"] = pmeta.totalBytes;
+  st["partitionSize"] = picturePartitionSize();
 
   // ---- fish 盘点 ----
   FishBrief briefs[MAX_FISH];
@@ -271,20 +278,32 @@ static void handlePostImage() {
   s_imgUploadOk = false;
   if (ok) {
     setScene(2);
-    s_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+    PictureMeta pmeta = pictureGetMeta();
+    char buf[160];
+    if (pmeta.animated) {
+      snprintf(buf, sizeof(buf),
+               "{\"ok\":true,\"animated\":true,\"frames\":%u,\"durationMs\":%lu}",
+               (unsigned)pmeta.frames, (unsigned long)pmeta.durationMs);
+    } else {
+      snprintf(buf, sizeof(buf), "{\"ok\":true,\"animated\":false,\"frames\":1,\"durationMs\":0}");
+    }
+    s_server.send(200, "application/json; charset=utf-8", buf);
   } else {
     s_server.send(400, "application/json; charset=utf-8",
-                  "{\"ok\":false,\"msg\":\"图片数据无效（需要 240x240 RGB565）\"}");
+                  "{\"ok\":false,\"msg\":\"图片数据无效或超出存储容量\"}");
   }
 }
 
 /**
- * POST /api/image 的分块上传回调：边收边写入 LittleFS，避免整图占用内存
+ * POST /api/image 的分块上传回调：边收边写入 flash，避免整图占用内存。
+ * URL 参数 size 为本次上传的预期总字节数（静态图/动画均由网页端计算好）。
  */
 static void handleImageUpload() {
   HTTPUpload& up = s_server.upload();
   if (up.status == UPLOAD_FILE_START) {
-    s_imgUploadOk = pictureUploadBegin();
+    uint32_t totalBytes = (uint32_t)s_server.arg("size").toInt();
+    if (totalBytes == 0) totalBytes = (uint32_t)PIC_HDR_SIZE + PIC_STATIC_BYTES;
+    s_imgUploadOk = pictureUploadBegin(totalBytes);
   } else if (up.status == UPLOAD_FILE_WRITE) {
     if (s_imgUploadOk) pictureUploadWrite(up.buf, up.currentSize);
   } else if (up.status == UPLOAD_FILE_END) {

@@ -186,14 +186,35 @@ void appRender(uint32_t nowMs) {
   switch (settings.scene) {
     case 0: fishRender(nowMs); break;
     case 1: fireworksRender(nowMs); break;
-    case 2: pictureRender(nowMs); break;
+    case 2:
+      // 每次调用前清零动画自行推屏标记，由 pictureRender 决定是否置 1
+      pictureAnimAutoPresent = 0;
+      pictureRender(nowMs);
+      break;
     default: break;
   }
 
   if (settings.scene == 2) {
-    // 图片场景为静态画面：仅在画面需要更新、提示出现/消失或偏移变化时推屏一次，
-    // 其余时间不重复刷屏（避免持续写 ST7789 显存带来的轻微闪烁）
     bool hasToast = (rt.toastMsg[0] != '\0' && (int32_t)(rt.toastUntilMs - nowMs) > 0);
+
+    // 动画帧：pictureRender 已把当前帧推到屏幕，这里只负责叠加底部短提示
+    if (pictureAnimAutoPresent) {
+      s_picNeedPush = false;
+      s_picLastOffX = settings.offsetX;
+      s_picLastOffY = settings.offsetY;
+      s_picToastShown = hasToast;
+      s_picToastUntil = hasToast ? rt.toastUntilMs : 0;
+      if (hasToast) {
+        memcpy(s_toastBackup, fb + 212 * SCREEN_W, sizeof(s_toastBackup));
+        drawOverlays(nowMs);
+        displayPresent(settings.offsetX, settings.offsetY);
+        memcpy(fb + 212 * SCREEN_W, s_toastBackup, sizeof(s_toastBackup));
+      }
+      return;
+    }
+
+    // 静态画面（或动画帧未到切换时间）：仅在画面需要更新、提示出现/消失或偏移变化时推屏一次，
+    // 其余时间不重复刷屏（避免持续写 ST7789 显存带来的轻微闪烁）
     bool offsetChanged = (settings.offsetX != s_picLastOffX || settings.offsetY != s_picLastOffY);
     bool toastChanged = (hasToast != s_picToastShown) ||
                         (hasToast && rt.toastUntilMs != s_picToastUntil);
