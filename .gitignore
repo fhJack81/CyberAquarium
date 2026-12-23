@@ -1,0 +1,4 @@
+# 不纳入远程仓库的本地资源与临时目录
+3D外壳/
+preview/
+.screenshots/
