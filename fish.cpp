@@ -18,6 +18,16 @@
 #define STURGEON_INIT_SCALE 1.2f // 中华鲟初始体型放大系数（比其他鱼稍大一点）
 #define JACKPOT_DURATION 3.2f    // 彩蛋鱼中奖动画时长（秒）
 
+// ---- 水母（方案 A：独立环境生物，不占鱼群名额、不参与抢食/繁殖）----
+#define MAX_JELLYFISH 1          // 每次只出现 1 只
+#define JELLY_OFF_X 28.0f        // 入屏/出屏时伞盖中心在屏幕外的水平距离（px）
+#define JELLY_TOP_Y 58.0f        // 靠近水面时停止向上喷水推进
+#define JELLY_BOTTOM_Y 172.0f    // 靠近沙底时停止继续下沉
+#define JELLY_GRID_W 36          // 水母紧凑包围盒网格宽（格，含 1 格留白边界）
+#define JELLY_GRID_H 50          // 水母紧凑包围盒网格高（格，含留白边界）
+#define JELLY_GRID_OX 17         // 局部 bx=0 在网格中的列偏移
+#define JELLY_GRID_OY 14         // 局部 by=0 在网格中的行偏移
+
 // 鱼的配色色相（HSV 的 H，0~359）：紫、粉、橙金、蓝、青、紫红等，橙色系渲染为天使鱼造型
 static const uint16_t kFishHues[8] = {280, 330, 38, 195, 48, 305, 175, 25};
 
@@ -70,6 +80,26 @@ struct Bubble {
   float x, y, r, speed, phase;
 };
 static Bubble s_bubbles[BUBBLE_COUNT];
+
+// 水母（独立环境生物）
+struct Jellyfish {
+  bool active;
+  uint8_t color;       // 0 冰蓝发光 / 1 紫粉发光
+  float x, y;          // 伞盖中心
+  float tilt;          // 伞盖倾斜角（弧度，限制在 ±0.8 内，始终不会头朝下）
+  float tiltPhase;     // 倾斜缓慢摆动相位
+  float driftPhase;    // 横向水流轻微起伏相位
+  float vdriftPhase;   // 纵向水流起伏相位
+  float driftSpeed;    // 横向被动漂流速度（px/s，带方向）
+  float verticalDrift; // 纵向水流起伏速度幅度（px/s，带方向感，随时间变化）
+  float sinkSpeed;     // 自然下沉速度（px/s）
+  float thrustSpeed;   // 伞盖收缩喷水上升推进峰值速度（px/s）
+  float pulsePhase;    // 伞盖收缩相位
+  float contract;      // 当前收缩强度 0~1
+  float scale;         // 体型缩放（绘制时再乘 0.6）
+};
+static Jellyfish s_jelly[MAX_JELLYFISH];
+static float s_jellyNextSpawn = 8.0f;  // 距离下一次水母出现的时间（秒）
 
 static float s_water = 100.0f;   // 水质 0~100
 static float s_time = 0.0f;      // 场景累计时间
@@ -294,6 +324,8 @@ void fishInit() {
   memset(s_fish, 0, sizeof(s_fish));
   memset(s_pellets, 0, sizeof(s_pellets));
   memset(s_eggs, 0, sizeof(s_eggs));
+  memset(s_jelly, 0, sizeof(s_jelly));
+  s_jellyNextSpawn = frand(8.0f, 20.0f);  // 重置后过一会儿再偶尔出现水母
   s_water = 100.0f;
   s_time = 0.0f;
   s_breedTimer = 0.0f;
@@ -536,6 +568,86 @@ static void steerTo(Fish& f, float desVx, float desVy, float dt, float responsiv
 }
 
 /**
+ * 生成一只水母：头朝上，从屏幕左右边缘外随水流漂入，颜色冰蓝/紫粉随机
+ */
+static void spawnJelly() {
+  memset(s_jelly, 0, sizeof(s_jelly));
+  Jellyfish& j = s_jelly[0];
+  j.active = true;
+  j.color = (uint8_t)random(0, 2);
+  bool fromLeft = (random(0, 2) == 0);
+  j.x = fromLeft ? -JELLY_OFF_X : (float)SCREEN_W + JELLY_OFF_X;
+  j.y = frand(92.0f, 150.0f);
+  j.tiltPhase = frand(0.0f, 6.28f);
+  j.driftPhase = frand(0.0f, 6.28f);
+  j.vdriftPhase = frand(0.0f, 6.28f);
+  // 横向漂移方向固定指向对侧，缓慢穿过鱼缸
+  j.driftSpeed = (fromLeft ? 1.0f : -1.0f) * frand(3.5f, 5.2f);
+  j.verticalDrift = frand(1.8f, 2.8f);  // 纵向水流起伏，避免进出时保持同一高度
+  j.sinkSpeed = frand(2.8f, 3.6f);      // 舒张时自然下沉
+  j.thrustSpeed = frand(13.0f, 17.0f);  // 收缩喷水推进
+  j.pulsePhase = frand(0.0f, 6.28f);
+  j.contract = 0.0f;
+  j.scale = frand(0.92f, 1.08f);
+  j.tilt = 0.0f;
+}
+
+/**
+ * 推进水母模拟：头始终朝上不低头；可斜向游动
+ * 横向靠被动漂流，下沉靠自然重力，向上靠伞盖节律收缩喷水；进出时高度随水流自然变化
+ */
+static void updateJellyfish(float dt) {
+  if (!s_jelly[0].active) {
+    s_jellyNextSpawn -= dt;
+    if (s_jellyNextSpawn <= 0.0f) spawnJelly();
+    return;
+  }
+
+  Jellyfish& j = s_jelly[0];
+
+  // 伞盖收缩节律：快速收缩、缓慢舒张；立方使喷水峰值更短，多数时间处于舒张下沉/漂游
+  j.pulsePhase += dt * 2.1f;
+  float s = sinf(j.pulsePhase);
+  if (s < 0.0f) s = 0.0f;
+  j.contract = s * s * s;
+
+  // 倾斜：朝漂流方向一侧缓慢摆动（0~0.75 rad ≈ 0~43°），始终头朝上、不会头朝下
+  j.tiltPhase += dt * 0.32f;
+  float dirSign = (j.driftSpeed >= 0.0f) ? 1.0f : -1.0f;
+  j.tilt = dirSign * (0.35f + 0.40f * sinf(j.tiltPhase));
+  if (j.tilt > 0.80f) j.tilt = 0.80f;
+  if (j.tilt < -0.80f) j.tilt = -0.80f;
+  float hx = sinf(j.tilt);
+  float hy = -cosf(j.tilt);
+
+  // 横向：被动漂流（带轻微水流起伏）+ 伞盖倾斜喷水的水平分量（形成斜向游动）
+  j.driftPhase += dt * 0.45f;
+  float drift = j.driftSpeed * (1.0f + 0.22f * sinf(j.driftPhase));
+  float thrustX = 0.0f;
+  if (j.y > JELLY_TOP_Y) thrustX = j.thrustSpeed * j.contract * hx;
+  j.x += (drift + thrustX) * dt;
+
+  // 纵向：自然下沉 + 缓慢纵向水流起伏；伞盖收缩时沿倾斜方向向上喷水推进
+  j.vdriftPhase += dt * 0.35f;
+  float vy = j.sinkSpeed + j.verticalDrift * sinf(j.vdriftPhase);
+  if (j.y > JELLY_TOP_Y) {
+    vy += j.thrustSpeed * j.contract * hy;  // hy 为负，向上推进
+  }
+  if (j.y >= JELLY_BOTTOM_Y) {
+    vy = fminf(vy, 0.0f);
+  }
+  j.y += vy * dt;
+  if (j.y < JELLY_TOP_Y - 14.0f) j.y = JELLY_TOP_Y - 14.0f;
+  if (j.y > JELLY_BOTTOM_Y) j.y = JELLY_BOTTOM_Y;
+
+  // 横向漂出屏幕后消失，之后隔一段时间再偶尔出现
+  if (j.x < -JELLY_OFF_X || j.x > (float)SCREEN_W + JELLY_OFF_X) {
+    j.active = false;
+    s_jellyNextSpawn = frand(16.0f, 42.0f);
+  }
+}
+
+/**
  * 推进鱼缸模拟（dt 秒）
  */
 void fishUpdate(float dt) {
@@ -616,7 +728,13 @@ void fishUpdate(float dt) {
     e.remain -= dt;
     if (e.remain <= 0.0f) {
       uint8_t hatchSpecies = e.species;
-      if (e.bonus) {
+      // 彩蛋鱼开关未开启时，由普通鱼卵转化来的彩蛋卵不再触发彩蛋，按原亲鱼种类普通孵化
+      bool bonusHatch = e.bonus;
+      if (bonusHatch && !isBonusSpecies(e.species) &&
+          (settings.speciesMask & FISH_MASK_BONUS) == 0) {
+        bonusHatch = false;
+      }
+      if (bonusHatch) {
         // 彩蛋鱼卵：三种彩蛋鱼合计全场最多 1 条。
         // 已有彩蛋活鱼（如亲鱼仍在或其它来源）时保持等待，被淘汰后再孵化
         if (bonusFishCount() >= MAX_BONUS_FISH) {
@@ -629,7 +747,7 @@ void fishUpdate(float dt) {
       e.active = false;
       // 达到鱼群总数上限时鱼卵自然失效
       if ((int)fishCount() + (int)fishEggCount() < (int)settings.fishLimit) {
-        if (spawnFishAt(e.x, e.y, FISH_MIN_LEN, hatchSpecies) && e.bonus) {
+        if (spawnFishAt(e.x, e.y, FISH_MIN_LEN, hatchSpecies) && bonusHatch) {
           // 彩蛋鱼成功孵化：触发屏幕中央中奖动画
           s_jackpotActive = true;
           s_jackpotTime = 0.0f;
@@ -815,6 +933,9 @@ void fishUpdate(float dt) {
     f.pitch += (targetPitch - f.pitch) * fminf(1.0f, dt * 7.0f);
     f.dir = (int8_t)headingDir;
   }
+
+  // ---- 6.5 水母（独立环境生物，偶尔出现）----
+  updateJellyfish(dt);
 
   // ---- 7. 气泡上升 ----
   for (int i = 0; i < BUBBLE_COUNT; i++) {
@@ -1274,6 +1395,11 @@ static int8_t s_fishGrid[FISH_GRID_W * FISH_GRID_W];
 static int8_t s_colTop[FISH_GRID_W];  // 每列鱼身区域最上/最下格（供骨板、分色定位）
 static int8_t s_colBot[FISH_GRID_W];
 static float s_colSway[FISH_GRID_W]; // 中华鲟每列身体摆动偏移（单位：方块）
+// 水母旋转后的逐列 / 逐行像素偏移预计算（避免逐格重复三角函数与乘法）
+static float s_jellyColX[JELLY_GRID_W];
+static float s_jellyColY[JELLY_GRID_W];
+static float s_jellyRowX[JELLY_GRID_H];
+static float s_jellyRowY[JELLY_GRID_H];
 
 /**
  * 转身正视图/后视图：横向压缩到接近 0 时，用正对/背对镜头的鱼身保持厚度感
@@ -2234,6 +2360,230 @@ static void drawFish(const Fish& f) {
   putBlockRaw(ex4, ey4, pupilRaw);
 }
 
+// 水母配色表（0 冰蓝发光 / 1 紫粉发光）
+enum JellyColorIdx {
+  JCOL_BELL_TOP, JCOL_BELL_BODY, JCOL_BELL_LOWER, JCOL_BELL_EDGE, JCOL_BELL_RIM, JCOL_BELL_HI,
+  JCOL_CORE, JCOL_CORE_HI, JCOL_CORE_RING, JCOL_TENT_INNER, JCOL_TENT_FOLD, JCOL_TENT_FAINT,
+  JCOL_COUNT
+};
+static const uint16_t kJellyCol[2][JCOL_COUNT] = {
+  // 冰蓝发光
+  {
+    RGB565(27, 111, 140), RGB565(63, 192, 220), RGB565(127, 233, 248),
+    RGB565(232, 253, 255), RGB565(191, 246, 255), RGB565(255, 255, 255),
+    RGB565(223, 252, 255), RGB565(255, 255, 255), RGB565(143, 243, 255),
+    RGB565(143, 240, 255), RGB565(63, 169, 200), RGB565(79, 212, 236)
+  },
+  // 紫粉发光
+  {
+    RGB565(74, 58, 134), RGB565(143, 110, 224), RGB565(198, 168, 255),
+    RGB565(246, 236, 255), RGB565(226, 204, 255), RGB565(255, 255, 255),
+    RGB565(232, 252, 255), RGB565(255, 255, 255), RGB565(159, 233, 255),
+    RGB565(214, 188, 255), RGB565(122, 91, 184), RGB565(154, 127, 208)
+  }
+};
+
+/**
+ * 绘制一只水母（参考图风格）：大发光伞盖 + 双波浪口腕 + 细丝触手
+ * 性能优化：
+ *  - 只清理/遍历水母紧凑包围盒网格（36x50），复用 s_fishGrid 前 36 列，不做整张 96x96 清理
+ *  - 按列/按行预计算旋转后的像素偏移，逐格写入时只做加法与 2px 对齐
+ *  - 触手摆动用 256 项正弦查表按行推进，伞盖轮廓按列预计算上下边界
+ */
+static void drawJellyfish(const Jellyfish& j) {
+  const int BLK = 2;
+  const float sc = j.scale * 0.6f;  // 整体尺寸为原设计的 0.6 倍（相对缩小一半后放大 1.2 倍）
+  // 伞盖收缩：横向收窄、纵向略鼓（缩半后仍保持明显的一缩一缩节奏）
+  float A = 12.0f * (1.0f - 0.22f * j.contract) * sc;
+  float Bh = 10.0f * (1.0f + 0.15f * j.contract) * sc;
+  // 水母可斜向游动：按倾斜角旋转，倾斜角限制在 ±0.8rad 内，不会头朝下
+  float cosR = cosf(j.tilt), sinR = sinf(j.tilt);
+  float cx = j.x, cy = j.y;
+  float spread = 1.0f - 0.14f * j.contract;
+  float swayScale = 1.0f - 0.28f * j.contract;
+  int pal = j.color ? 1 : 0;
+
+  // ---- 1. 清理紧凑包围盒网格（只清 36x50）----
+  for (int gy = 0; gy < JELLY_GRID_H; gy++) {
+    memset(&s_fishGrid[gy * FISH_GRID_W], 0, JELLY_GRID_W);
+  }
+
+  // ---- 2. 预计算逐列 / 逐行旋转像素偏移 ----
+  for (int gx = 0; gx < JELLY_GRID_W; gx++) {
+    float lx = (float)(gx - JELLY_GRID_OX) * BLK;
+    s_jellyColX[gx] = lx * cosR;
+    s_jellyColY[gx] = lx * sinR;
+  }
+  for (int gy = 0; gy < JELLY_GRID_H; gy++) {
+    float ly = (float)(gy - JELLY_GRID_OY) * BLK;
+    s_jellyRowX[gy] = -ly * sinR;
+    s_jellyRowY[gy] = ly * cosR;
+  }
+
+  // 局部格坐标写入紧凑网格（带边界保护）
+  auto setCell = [&](int bx, int by, int8_t v) {
+    int gx = bx + JELLY_GRID_OX;
+    int gy = by + JELLY_GRID_OY;
+    if (gx < 1 || gx >= JELLY_GRID_W - 1 || gy < 1 || gy >= JELLY_GRID_H - 1) return;
+    s_fishGrid[gy * FISH_GRID_W + gx] = v;
+  };
+
+  // ---- 3. 细丝触手（区域 3）：按行查表摆动 ----
+  struct FaintDef { float x; int len; float amp; float phase; };
+  static const FaintDef kFaint[4] = {
+    { -10.0f, 20, 2.0f, 0.5f }, { -7.0f, 25, 2.2f, 1.8f },
+    {   7.0f, 24, 2.0f, 2.2f }, { 10.0f, 21, 2.2f, 1.1f }
+  };
+  int timeIFaint = (int)(s_time * 1.7f * ANG_LUT_SCALE);
+  for (int k = 0; k < 4; k++) {
+    const FaintDef& t = kFaint[k];
+    float rx = t.x * sc;
+    int len = (int)(t.len * sc);
+    for (int i = 0; i < len; i++) {
+      float u = (float)i / (float)len;
+      int idx = (int)((i * 0.30f + t.phase) * ANG_LUT_SCALE) - timeIFaint;
+      idx &= 255;
+      float sway = (float)s_sinLut[idx] * (1.0f / 1024.0f) * t.amp * sc * swayScale *
+                   fminf(1.0f, u * 1.5f);
+      float fan = (t.x < 0.0f ? -1.0f : 1.0f) * u * 1.8f * sc * spread;
+      int bx = iround(rx + sway + fan);
+      setCell(bx, 1 + i, 3);
+    }
+  }
+
+  // ---- 4. 双波浪口腕（区域 2）：按行查表摆动，宽度随向下渐细 ----
+  struct ArmDef { float x; int len; float amp; float phase; };
+  static const ArmDef kArms[2] = {
+    { -3.0f, 27, 3.0f, 0.2f }, { 3.0f, 29, 3.2f, 2.3f }
+  };
+  int timeIArm = (int)(s_time * 2.3f * ANG_LUT_SCALE);
+  for (int a = 0; a < 2; a++) {
+    const ArmDef& arm = kArms[a];
+    float rx = arm.x * sc;
+    int len = (int)(arm.len * sc);
+    for (int i = 0; i < len; i++) {
+      float u = (float)i / (float)len;
+      int idx = (int)((i * 0.30f + arm.phase) * ANG_LUT_SCALE) - timeIArm;
+      idx &= 255;
+      float sway = (float)s_sinLut[idx] * (1.0f / 1024.0f) * arm.amp * sc * swayScale *
+                   fminf(1.0f, u * 1.25f);
+      int bx = iround(rx + sway);
+      int by = 1 + i;
+      int width = (u < 0.40f) ? 2 : 1;  // 口腕整体收细：根部 2 格，其余 1 格
+      int half = (width - 1) / 2;
+      for (int k = 0; k < width; k++) {
+        setCell(bx + k - half, by, 2);
+      }
+      // 飘带侧边褶皱
+      if ((i % 3) == 1 && u > 0.12f && u < 0.85f) {
+        setCell(bx + (((i & 1) == 0) ? -2 : width), by, 2);
+      }
+    }
+  }
+
+  // ---- 5. 伞盖（区域 1 鱼身 / 4 内层弧线 / 5 左上高光）：按列预计算上下边界 ----
+  int bxMax = (int)ceilf(A);
+  for (int bx = -bxMax; bx <= bxMax; bx++) {
+    float ex = (float)bx / A;
+    float ex2 = ex * ex;
+    if (ex2 > 1.0f) continue;
+    float maxEy = sqrtf(1.0f - ex2);
+    float rimBottom = 0.10f + 0.12f * cosf(ex * 3.14159265f * 4.0f);
+    int topBy = -(int)ceilf(Bh * maxEy);
+    float botEy = maxEy;
+    if (rimBottom > 0.0f) {
+      if (botEy > rimBottom) botEy = rimBottom;
+    } else {
+      botEy = 0.0f;  // 荷叶边凹处只保留到伞盖中线
+    }
+    int botBy = (int)floorf(Bh * botEy + 0.001f);
+    if (botBy < topBy) continue;
+    for (int by = topBy; by <= botBy; by++) {
+      float ey = (float)by / Bh;
+      float r2 = ex2 + ey * ey;
+      int8_t code = 1;
+      if (r2 > 0.4624f && r2 < 0.64f && ey < 0.02f) code = 4;
+      else if (r2 > 0.7396f && r2 < 0.9216f && ey < -0.25f && ex < 0.0f) code = 5;
+      setCell(bx, by, code);
+    }
+  }
+
+  // ---- 6. 遍历紧凑网格绘制 ----
+  uint16_t rimRaw = SWAP565(kJellyCol[pal][JCOL_BELL_RIM]);
+  uint16_t edgeRaw = SWAP565(kJellyCol[pal][JCOL_BELL_EDGE]);
+  auto isBell = [&](int gx, int gy) -> bool {
+    int8_t v = s_fishGrid[gy * FISH_GRID_W + gx];
+    return v == 1 || v == 4 || v == 5;
+  };
+  for (int gy = 1; gy < JELLY_GRID_H - 1; gy++) {
+    int rowIdx = gy * FISH_GRID_W;
+    int by = gy - JELLY_GRID_OY;
+    for (int gx = 1; gx < JELLY_GRID_W - 1; gx++) {
+      uint8_t code = (uint8_t)s_fishGrid[rowIdx + gx];
+      if (code == 0) continue;
+      int px = iround(cx + s_jellyColX[gx] + s_jellyRowX[gy]) & ~1;
+      int py = iround(cy + s_jellyColY[gx] + s_jellyRowY[gy]) & ~1;
+      int bx = gx - JELLY_GRID_OX;
+      if (code == 3) {
+        // 细丝触手：低透明度，向下渐隐
+        int a = 82 - (by - 1) * 2;
+        if (a < 26) a = 26;
+        putBlockAlpha(px, py, kJellyCol[pal][JCOL_TENT_FAINT], (uint8_t)a);
+      } else if (code == 2) {
+        // 口腕：向下渐隐 + 每隔几行加深褶皱
+        int a = 235 - (by - 1) * 5;
+        if (a < 110) a = 110;
+        bool fold = ((by % 4) == 3);
+        if (fold) putBlockAlpha(px, py, kJellyCol[pal][JCOL_TENT_FOLD], 115);
+        else putBlockAlpha(px, py, kJellyCol[pal][JCOL_TENT_INNER], (uint8_t)a);
+      } else {
+        bool edge = !isBell(gx - 1, gy) || !isBell(gx + 1, gy) ||
+                    !isBell(gx, gy - 1) || !isBell(gx, gy + 1);
+        if (edge) {
+          putBlockRaw(px, py, (by > 0) ? rimRaw : edgeRaw);
+        } else if (code == 4) {
+          putBlockAlpha(px, py, kJellyCol[pal][JCOL_BELL_RIM], 140);
+        } else if (code == 5) {
+          putBlockAlpha(px, py, kJellyCol[pal][JCOL_BELL_HI], 217);
+        } else {
+          float ey = (float)by / Bh;
+          uint16_t c = kJellyCol[pal][JCOL_BELL_BODY];
+          uint8_t a = 143;
+          if (ey < -0.45f) { c = kJellyCol[pal][JCOL_BELL_TOP]; a = 133; }
+          else if (ey > -0.10f) { c = kJellyCol[pal][JCOL_BELL_LOWER]; a = 168; }
+          // 竖向光带，增强半透明通透感
+          int abx = abs(bx);
+          if ((abx <= 1 || abx == 5) && ey > -0.75f && ey < 0.05f) {
+            c = kJellyCol[pal][JCOL_BELL_LOWER];
+            a = (uint8_t)(a + 26 > 255 ? 255 : a + 26);
+          }
+          putBlockAlpha(px, py, c, a);
+        }
+      }
+    }
+  }
+
+  // ---- 7. 中心发光核心（伞下亮斑 + 光晕，收缩时略微收亮）----
+  float corePulse = 1.0f - 0.07f * j.contract;
+  float coreSx = 3.2f * corePulse * sc;
+  float coreSy = 2.6f * corePulse * sc;
+  for (int by = -6; by <= 2; by++) {
+    for (int bx = -5; bx <= 5; bx++) {
+      float dx = (float)bx / coreSx;
+      float dy = (float)(by + 1) / coreSy;
+      float r = sqrtf(dx * dx + dy * dy);
+      if (r > 1.0f) continue;
+      int gx = bx + JELLY_GRID_OX;
+      int gy = by + JELLY_GRID_OY;
+      int px = iround(cx + s_jellyColX[gx] + s_jellyRowX[gy]) & ~1;
+      int py = iround(cy + s_jellyColY[gx] + s_jellyRowY[gy]) & ~1;
+      if (r <= 0.42f) putBlockAlpha(px, py, kJellyCol[pal][JCOL_CORE_HI], 242);
+      else if (r <= 0.78f) putBlockAlpha(px, py, kJellyCol[pal][JCOL_CORE], 204);
+      else putBlockAlpha(px, py, kJellyCol[pal][JCOL_CORE_RING], 140);
+    }
+  }
+}
+
 /**
  * 彩蛋鱼中奖动画：屏幕中央金色光芒 + 放大的彩蛋鱼 + 顶部 JACKPOT! 字样
  * 约 3.2 秒，只画几何线条/少量像素块和一个放大鱼图，开销较小
@@ -2404,6 +2754,11 @@ void fishRender(uint32_t nowMs) {
   // ---- 7. 鱼群 ----
   for (int i = 0; i < MAX_FISH; i++) {
     if (s_fish[i].active) drawFish(s_fish[i]);
+  }
+
+  // ---- 7.5 水母（独立环境生物，不占鱼群名额，绘制在鱼群之后、水面之前）----
+  for (int i = 0; i < MAX_JELLYFISH; i++) {
+    if (s_jelly[i].active) drawJellyfish(s_jelly[i]);
   }
 
   // ---- 8. 顶部水面（最后绘制，遮住鱼/鱼食/气泡越过水面的部分，随重力倾斜 + 动态波浪）----

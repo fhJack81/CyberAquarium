@@ -39,15 +39,27 @@ h1{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;color:var(--tex
 .pill.ok{background:#ecfdf5;color:#047857}
 .pill.warn{background:#fff;border:1px solid #fcd34d;color:#b45309}
 .pill.bad{background:#fef2f2;color:#b91c1c}
-main{max-width:1120px;margin:0 auto;padding:24px 16px 48px;display:grid;grid-template-columns:1fr;gap:24px}
-@media(min-width:820px){main{grid-template-columns:1fr 1fr}main .wide{grid-column:1/-1}}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r-card);padding:24px;
+.navbar{background:#fff;border-bottom:1px solid var(--border)}
+.navbar .inner{max-width:1120px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px}
+.navbar a{text-decoration:none;font-size:13px;font-weight:500;color:var(--text2);padding:6px 12px;border-radius:999px;
+  border:1px solid var(--border);background:#fff;transition:all .15s ease-out}
+.navbar a:hover{border-color:#94a3b8;color:var(--blue);transform:translateY(-1px)}
+main{max-width:1120px;margin:0 auto;padding:20px 16px 48px}
+.group{margin-top:24px}
+.group:first-child{margin-top:4px}
+.group-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 2px 12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.group-head .no{font-size:12px;font-weight:600;color:var(--blue);letter-spacing:.08em}
+.group-head h3{margin:0;font-size:16px;font-weight:600;color:var(--text);letter-spacing:-.01em}
+.group-head .desc{font-size:12px;color:var(--slate)}
+.group .grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:820px){.group .grid{grid-template-columns:1fr 1fr}.group .grid .wide{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r-card);padding:20px 22px;
   box-shadow:var(--sh1);transition:box-shadow .15s ease-out,transform .15s ease-out}
 .card:hover{box-shadow:var(--sh2);transform:translateY(-2px)}
-h2{font-size:20px;font-weight:600;line-height:1.4;margin:0 0 16px;letter-spacing:-.01em;color:var(--text)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
-.row label:not(.switch){color:var(--text2);font-size:14px;font-weight:500;flex:1;min-width:96px}
-.val{min-width:46px;text-align:right;color:var(--blue);font-weight:600;font-variant-numeric:tabular-nums}
+h2{font-size:16px;font-weight:600;line-height:1.4;margin:0 0 12px;letter-spacing:-.01em;color:var(--text)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0}
+.row label:not(.switch){color:var(--text2);font-size:13px;font-weight:500;flex:1;min-width:96px}
+.val{min-width:46px;text-align:right;color:var(--blue);font-weight:600;font-variant-numeric:tabular-nums;font-size:13px}
 input[type=range]{-webkit-appearance:none;appearance:none;flex:1.2;min-width:0;height:6px;border-radius:999px;outline:none;
   background:linear-gradient(90deg,var(--blue) 0%,var(--blue) var(--p,50%),#e2e8f0 var(--p,50%),#e2e8f0 100%)}
 input[type=range]:focus-visible{outline:2px solid var(--action);outline-offset:6px}
@@ -59,14 +71,14 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   border:2px solid var(--blue);box-shadow:var(--sh1);cursor:pointer}
 .seg{display:flex;flex-wrap:wrap;gap:8px}
 .seg button{flex:1;min-width:58px;padding:8px 12px;border-radius:var(--r-btn);border:1px solid var(--border2);
-  background:#fff;color:var(--text2);font-size:14px;font-weight:500;line-height:1.4;cursor:pointer;box-shadow:var(--sh1);
+  background:#fff;color:var(--text2);font-size:13px;font-weight:500;line-height:1.4;cursor:pointer;box-shadow:var(--sh1);
   transition:background .15s ease-out,border-color .15s ease-out,color .15s ease-out,transform .15s ease-out,box-shadow .15s ease-out}
 .seg button:hover{border-color:#94a3b8;transform:translateY(-2px);box-shadow:var(--sh2)}
 .seg button:active{transform:scale(.98)}
 .seg button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .seg button.on:hover{background:var(--blue-dark);border-color:var(--blue-dark)}
-.btn{padding:8px 16px;border-radius:var(--r-btn);border:1px solid var(--border2);background:#fff;color:var(--text2);
-  font-size:14px;font-weight:500;line-height:1.4;cursor:pointer;box-shadow:var(--sh1);
+.btn{padding:8px 14px;border-radius:var(--r-btn);border:1px solid var(--border2);background:#fff;color:var(--text2);
+  font-size:13px;font-weight:500;line-height:1.4;cursor:pointer;box-shadow:var(--sh1);
   transition:background .15s ease-out,border-color .15s ease-out,color .15s ease-out,transform .15s ease-out,box-shadow .15s ease-out}
 .btn:hover{background:var(--bg);border-color:#94a3b8;transform:translateY(-2px);box-shadow:var(--sh2)}
 .btn:active{transform:scale(.98)}
@@ -111,6 +123,8 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .sp-item b{display:block;font-size:13px;font-weight:600;color:var(--text);line-height:1.45}
 .sp-item span{display:block;font-size:12px;color:var(--slate);line-height:1.45}
 .sp-icon{display:block;width:64px;height:32px;flex:none;margin-top:2px;border-radius:6px;background:#071b2c;image-rendering:pixelated}
+.sub-block{border-top:1px dashed var(--border);margin-top:14px;padding-top:12px}
+.sub-title{font-size:13px;font-weight:600;color:var(--blue);margin:0 0 8px}
 .sp-sub{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 8px;font-size:13px;color:var(--text2)}
 .sp-sub b{font-weight:600;color:var(--text)}
 .sp-sub .sp-tip{font-size:12px;color:var(--slate)}
@@ -161,165 +175,210 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
     </div>
   </div>
 </div>
+<div class="navbar">
+  <div class="inner">
+    <a href="#g1">01 总览</a>
+    <a href="#g2">02 场景与显示</a>
+    <a href="#g3">03 鱼缸生态</a>
+    <a href="#g4">04 烟花特效</a>
+    <a href="#g5">05 图片显示</a>
+    <a href="#g6">06 系统与网络</a>
+  </div>
+</div>
 <main>
 
-  <section class="card wide">
-    <h2>场景</h2>
-    <div class="seg" id="segScene">
-      <button data-v="0">鱼缸</button>
-      <button data-v="1">烟花</button>
-      <button data-v="2">图片</button>
+  <!-- 01 总览 -->
+  <div class="group" id="g1">
+    <div class="group-head"><span class="no">01</span><h3>总览</h3><span class="desc">设备运行状态与常用快捷操作</span></div>
+    <div class="grid">
+      <section class="card">
+        <h2>运行状态</h2>
+        <div class="grid2">
+          <div class="stat"><div class="k">鱼的数量</div><div class="v" id="stFish">-</div></div>
+          <div class="stat"><div class="k">最大体型</div><div class="v" id="stBody">-</div></div>
+          <div class="stat"><div class="k">水质</div><div class="v" id="stWater">-</div><div class="bar"><i id="barWater"></i></div></div>
+          <div class="stat"><div class="k">已喂食次数</div><div class="v" id="stFed">-</div></div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>快捷操作</h2>
+        <div class="btns">
+          <button class="btn primary" onclick="act('feed')">手动喂食</button>
+          <button class="btn" onclick="act('water')">换水</button>
+          <button class="btn danger" onclick="resetFish()">重置鱼群</button>
+          <button class="btn" onclick="location.reload()">刷新页面</button>
+        </div>
+        <div class="hint">手动喂食按当前「每次震动投食量」撒鱼食。</div>
+      </section>
     </div>
-    <div class="row">
-      <label>自动轮播（20 秒切换场景）</label>
-      <label class="switch"><input type="checkbox" id="autoCarousel"><span></span></label>
-    </div>
-    <div class="hint">单击切换场景；双击开配网热点 120 秒；长按 5 秒恢复出厂。</div>
-  </section>
+  </div>
 
-  <section class="card wide">
-    <h2>图片显示</h2>
-    <div class="hint" id="picState">正在检查图片...</div>
-    <div class="field"><label>选择图片或 GIF 动图（任意尺寸，可拖动 / 缩放调整屏幕显示范围）</label><input type="file" id="picFile" accept="image/*"></div>
-    <div id="picEditor" class="pic-editor" style="display:none">
-      <canvas id="picCanvas" width="300" height="300"></canvas>
-      <div class="row"><label>图片缩放</label><input type="range" id="picZoom" min="50" max="300" step="1" value="100"><span class="val" id="v_picZoom">100%</span></div>
-      <div class="btns"><button class="btn" onclick="resetPicView()">重置位置与缩放</button></div>
-      <div class="hint">拖动或滚轮/滑块调整位置与缩放，蓝框内为 240×240 显示范围。</div>
+  <!-- 02 场景与显示 -->
+  <div class="group" id="g2">
+    <div class="group-head"><span class="no">02</span><h3>场景与显示</h3><span class="desc">显示内容切换与屏幕参数</span></div>
+    <div class="grid">
+      <section class="card">
+        <h2>场景</h2>
+        <div class="seg" id="segScene">
+          <button data-v="0">鱼缸</button>
+          <button data-v="1">烟花</button>
+          <button data-v="2">图片</button>
+        </div>
+        <div class="row">
+          <label>自动轮播（20 秒切换场景）</label>
+          <label class="switch"><input type="checkbox" id="autoCarousel"><span></span></label>
+        </div>
+        <div class="hint">单击切换场景；双击开配网热点 120 秒；长按 5 秒恢复出厂。</div>
+      </section>
+      <section class="card wide">
+        <h2>显示设置</h2>
+        <div class="row"><label>背光亮度</label><input type="range" data-key="brightness" min="10" max="100" step="1"><span class="val" id="v_brightness">80%</span></div>
+        <div class="row"><label>游动速度</label><input type="range" data-key="swimSpeed" min="1" max="10" step="1"><span class="val" id="v_swimSpeed">5</span></div>
+        <div class="row"><label>画面方向</label></div>
+        <div class="seg" id="segRot">
+          <button data-v="0">0°</button><button data-v="90">90°</button><button data-v="180">180°</button><button data-v="270">270°</button>
+        </div>
+        <div class="row" style="margin-top:12px"><label>位置微调 X</label><input type="range" data-key="offsetX" min="-30" max="30" step="1"><span class="val" id="v_offsetX">0</span></div>
+        <div class="row"><label>位置微调 Y</label><input type="range" data-key="offsetY" min="-30" max="30" step="1"><span class="val" id="v_offsetY">0</span></div>
+        <div class="row" style="margin-top:12px"><label>水面左右轴（对应现实中的左右方向）</label></div>
+        <div class="seg" id="segTiltAxis">
+          <button data-v="0">X 轴</button><button data-v="1">Y 轴</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label>水面倾斜方向反转</label>
+          <label class="switch"><input type="checkbox" id="tiltInvert"><span></span></label>
+        </div>
+        <div class="hint">水面左右轴：仅左右倾斜影响水面，方向相反时开启反转。方向设置即时生效；BL 接 GPIO5 可调光，接 3.3V 则常亮。</div>
+      </section>
     </div>
-    <div class="btns" style="margin-top:10px">
-      <button class="btn primary" onclick="uploadPic()">上传并显示</button>
-      <button class="btn danger" onclick="deletePic()">删除图片</button>
-    </div>
-    <div class="hint">静态图裁剪为 240×240 显示；GIF 解析全部帧压缩后循环播放（超出容量自动抽帧）。单击功能键或上方场景按钮切换场景。</div>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2>喂食与生长</h2>
-    <div class="row"><label>每次震动投食量</label><input type="range" data-key="feedAmount" min="1" max="8" step="1"><span class="val" id="v_feedAmount">3</span></div>
-    <div class="row"><label>震动灵敏度</label><input type="range" data-key="tapSensitivity" min="1" max="10" step="1"><span class="val" id="v_tapSensitivity">5</span></div>
-    <div class="row"><label>生长速度</label><input type="range" data-key="growthSpeed" min="1" max="10" step="1"><span class="val" id="v_growthSpeed">5</span></div>
-    <div class="row"><label>体型上限</label><input type="range" data-key="maxSize" min="1" max="10" step="1"><span class="val" id="v_maxSize">6</span></div>
-    <div class="hint">轻敲棱镜顶部或晃动鱼缸即可投食；没反应调高灵敏度，撒太多调低投食量。</div>
-  </section>
+  <!-- 03 鱼缸生态 -->
+  <div class="group" id="g3">
+    <div class="group-head"><span class="no">03</span><h3>鱼缸生态</h3><span class="desc">喂食生长、水质、鱼群与繁殖</span></div>
+    <div class="grid">
+      <section class="card">
+        <h2>喂食与生长</h2>
+        <div class="row"><label>每次震动投食量</label><input type="range" data-key="feedAmount" min="1" max="8" step="1"><span class="val" id="v_feedAmount">3</span></div>
+        <div class="row"><label>震动灵敏度</label><input type="range" data-key="tapSensitivity" min="1" max="10" step="1"><span class="val" id="v_tapSensitivity">5</span></div>
+        <div class="row"><label>生长速度</label><input type="range" data-key="growthSpeed" min="1" max="10" step="1"><span class="val" id="v_growthSpeed">5</span></div>
+        <div class="row"><label>体型上限</label><input type="range" data-key="maxSize" min="1" max="10" step="1"><span class="val" id="v_maxSize">6</span></div>
+        <div class="hint">轻敲棱镜顶部或晃动鱼缸即可投食；没反应调高灵敏度，撒太多调低投食量。</div>
+      </section>
 
-  <section class="card">
-    <h2>水质与鱼群</h2>
-    <div class="row">
-      <label>水质监测（约 4 天变浑）</label>
-      <label class="switch"><input type="checkbox" id="waterMonitor"><span></span></label>
-    </div>
-    <div class="row">
-      <label>自动淘汰（默认关闭）</label>
-      <label class="switch"><input type="checkbox" id="autoCull"><span></span></label>
-    </div>
-    <div class="hint">开启自动淘汰后，水质很差时淘汰最小的鱼；点「换水」恢复水质。</div>
-  </section>
+      <section class="card">
+        <h2>水质管理</h2>
+        <div class="row">
+          <label>水质监测（约 4 天变浑）</label>
+          <label class="switch"><input type="checkbox" id="waterMonitor"><span></span></label>
+        </div>
+        <div class="row">
+          <label>自动淘汰（默认关闭）</label>
+          <label class="switch"><input type="checkbox" id="autoCull"><span></span></label>
+        </div>
+        <div class="hint">开启自动淘汰后，水质很差时淘汰最小的鱼；点「换水」恢复水质。</div>
+      </section>
 
-  <section class="card">
-    <h2>捕食</h2>
-    <div class="row"><label>捕食概率（抢食积极程度）</label><input type="range" data-key="predationProb" min="0" max="100" step="5"><span class="val" id="v_predationProb">65%</span></div>
-    <div class="row"><label>鱼群总数上限（6~12 条）</label><input type="range" data-key="fishLimit" min="6" max="12" step="1"><span class="val" id="v_fishLimit">8</span></div>
-    <div class="row"><label>鱼的数量（3 条 ~ 上限）</label><input type="range" data-key="fishCount" min="3" max="12" step="1"><span class="val" id="v_fishCount">8</span></div>
-    <div class="hint">总数上限 6~12 条（默认 8，含鱼卵），调小会立即移除超出的鱼；调整数量会立即增减鱼群。</div>
-  </section>
+      <section class="card wide">
+        <h2>鱼群与鱼种</h2>
+        <div class="row"><label>捕食概率（抢食积极程度）</label><input type="range" data-key="predationProb" min="0" max="100" step="5"><span class="val" id="v_predationProb">65%</span></div>
+        <div class="row"><label>鱼群总数上限（6~12 条）</label><input type="range" data-key="fishLimit" min="6" max="12" step="1"><span class="val" id="v_fishLimit">8</span></div>
+        <div class="row"><label>鱼的数量（3 条 ~ 上限）</label><input type="range" data-key="fishCount" min="3" max="12" step="1"><span class="val" id="v_fishCount">8</span></div>
+        <div class="hint">总数上限 6~12 条（默认 8，含鱼卵），调小会立即移除超出的鱼；调整数量会立即增减鱼群。</div>
+        <div class="sub-block">
+          <div class="sub-title">普通鱼种</div>
+          <div class="sp-list" id="spList">
+            <label class="sp-item"><input type="checkbox" data-sp="0"><canvas class="sp-icon" data-icon="0" width="36" height="18"></canvas><div><b>霓虹鱼</b></div></label>
+            <label class="sp-item"><input type="checkbox" data-sp="1"><canvas class="sp-icon" data-icon="1" width="36" height="18"></canvas><div><b>天使鱼</b></div></label>
+          </div>
+        </div>
+        <div class="sub-block">
+          <div class="sp-sub" style="margin-top:0">
+            <b>彩蛋鱼</b>
+            <label class="sp-toggle"><input type="checkbox" id="bonusEnable">开启彩蛋鱼</label>
+            <span class="sp-tip">每种 1/3 概率 · 全场最多 1 条</span>
+          </div>
+          <div class="sp-list sp-three" id="bonusList">
+            <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="2" width="36" height="18"></canvas><div><b>中华鲟</b></div></div>
+            <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="3" width="36" height="18"></canvas><div><b>小丑鱼</b></div></div>
+            <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="4" width="36" height="18"></canvas><div><b>河豚</b></div></div>
+          </div>
+          <div class="hint">普通鱼至少勾选 1 种，只影响之后新增或出生的鱼，幼鱼继承亲鱼种类。开启彩蛋鱼后，普通鱼卵有 20% 概率成为彩蛋鱼卵，孵化时从三种彩蛋鱼中等概率孵出一种；彩蛋鱼与彩蛋卵合计最多占 1 个名额，彩蛋亲鱼的卵需等亲鱼淘汰后孵化。</div>
+        </div>
+      </section>
 
-  <section class="card">
-    <h2>鱼种选择</h2>
-    <div class="sp-list" id="spList">
-      <label class="sp-item"><input type="checkbox" data-sp="0"><canvas class="sp-icon" data-icon="0" width="36" height="18"></canvas><div><b>霓虹鱼</b></div></label>
-      <label class="sp-item"><input type="checkbox" data-sp="1"><canvas class="sp-icon" data-icon="1" width="36" height="18"></canvas><div><b>天使鱼</b></div></label>
-    </div>
-    <div class="sp-sub">
-      <b>彩蛋鱼</b>
-      <label class="sp-toggle"><input type="checkbox" id="bonusEnable">开启彩蛋鱼</label>
-      <span class="sp-tip">每种 1/3 概率 · 全场最多 1 条</span>
-    </div>
-    <div class="sp-list sp-three" id="bonusList">
-      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="2" width="36" height="18"></canvas><div><b>中华鲟</b></div></div>
-      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="3" width="36" height="18"></canvas><div><b>小丑鱼</b></div></div>
-      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="4" width="36" height="18"></canvas><div><b>河豚</b></div></div>
-    </div>
-    <div class="hint">普通鱼至少勾选 1 种，只影响之后新增或出生的鱼，幼鱼继承亲鱼种类。开启彩蛋鱼后，普通鱼卵有 20% 概率成为彩蛋鱼卵，孵化时从三种彩蛋鱼中等概率孵出一种；彩蛋鱼与彩蛋卵合计最多占 1 个名额，彩蛋亲鱼的卵需等亲鱼淘汰后孵化。</div>
-  </section>
+      <section class="card">
+        <h2>繁殖</h2>
+        <div class="row">
+          <label>自动繁殖</label>
+          <label class="switch"><input type="checkbox" id="autoBreed"><span></span></label>
+        </div>
+        <div class="row"><label>孵化时间</label><input type="range" data-key="hatchTime" min="20" max="300" step="5"><span class="val" id="v_hatchTime">60s</span></div>
+        <div class="row"><label>鱼卵状态</label><span class="val" id="eggState" style="min-width:auto">-</span></div>
+        <div class="btns"><button class="btn pink" onclick="act('breedNow')">立即产卵</button></div>
+      </section>
 
-  <section class="card">
-    <h2>繁殖</h2>
-    <div class="row">
-      <label>自动繁殖</label>
-      <label class="switch"><input type="checkbox" id="autoBreed"><span></span></label>
+      <section class="card">
+        <h2>鱼群盘点</h2>
+        <div id="fishList"><div class="hint">暂无鱼群数据</div></div>
+      </section>
     </div>
-    <div class="row"><label>孵化时间</label><input type="range" data-key="hatchTime" min="20" max="300" step="5"><span class="val" id="v_hatchTime">60s</span></div>
-    <div class="row"><label>鱼卵状态</label><span class="val" id="eggState" style="min-width:auto">-</span></div>
-    <div class="btns"><button class="btn pink" onclick="act('breedNow')">立即产卵</button></div>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2>显示</h2>
-    <div class="row"><label>背光亮度</label><input type="range" data-key="brightness" min="10" max="100" step="1"><span class="val" id="v_brightness">80%</span></div>
-    <div class="row"><label>游动速度</label><input type="range" data-key="swimSpeed" min="1" max="10" step="1"><span class="val" id="v_swimSpeed">5</span></div>
-    <div class="row"><label>画面方向</label></div>
-    <div class="seg" id="segRot">
-      <button data-v="0">0°</button><button data-v="90">90°</button><button data-v="180">180°</button><button data-v="270">270°</button>
+  <!-- 04 烟花特效 -->
+  <div class="group" id="g4">
+    <div class="group-head"><span class="no">04</span><h3>烟花特效</h3><span class="desc">烟花类型、频率与手动发射</span></div>
+    <div class="grid">
+      <section class="card wide">
+        <h2>烟花特效</h2>
+        <div class="seg" id="segFw">
+          <button data-v="0">随机</button><button data-v="1">常规</button><button data-v="2">心形</button><button data-v="3">笑脸</button>
+        </div>
+        <div class="row" style="margin-top:12px"><label>烟花频率（1 慢 ~ 4 快）</label><input type="range" data-key="fireworkFreq" min="1" max="4" step="1"><span class="val" id="v_fireworkFreq">2 档</span></div>
+        <div class="hint">大烟花范围更大、下坠更久；随机模式在常规/心形/笑脸间切换。频率 1~4 档：默认 2 档约 0.7~1.9 秒/发，1 档约 0.9~2.3 秒，4 档约 0.3~1.1 秒。</div>
+        <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="act('launchFirework')">立即发射</button></div>
+      </section>
     </div>
-    <div class="row" style="margin-top:12px"><label>位置微调 X</label><input type="range" data-key="offsetX" min="-30" max="30" step="1"><span class="val" id="v_offsetX">0</span></div>
-    <div class="row"><label>位置微调 Y</label><input type="range" data-key="offsetY" min="-30" max="30" step="1"><span class="val" id="v_offsetY">0</span></div>
-    <div class="row" style="margin-top:12px"><label>水面左右轴（对应现实中的左右方向）</label></div>
-    <div class="seg" id="segTiltAxis">
-      <button data-v="0">X 轴</button><button data-v="1">Y 轴</button>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <label>水面倾斜方向反转</label>
-      <label class="switch"><input type="checkbox" id="tiltInvert"><span></span></label>
-    </div>
-    <div class="hint">水面左右轴：仅左右倾斜影响水面，方向相反时开启反转。方向设置即时生效；BL 接 GPIO5 可调光，接 3.3V 则常亮。</div>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2>烟花特效</h2>
-    <div class="seg" id="segFw">
-      <button data-v="0">随机</button><button data-v="1">常规</button><button data-v="2">心形</button><button data-v="3">笑脸</button>
+  <!-- 05 图片显示 -->
+  <div class="group" id="g5">
+    <div class="group-head"><span class="no">05</span><h3>图片显示</h3><span class="desc">上传图片或 GIF 动图并调整显示范围</span></div>
+    <div class="grid">
+      <section class="card wide">
+        <h2>图片显示</h2>
+        <div class="hint" id="picState" style="margin-top:0">正在检查图片...</div>
+        <div class="field"><label>选择图片或 GIF 动图（任意尺寸，可拖动 / 缩放调整屏幕显示范围）</label><input type="file" id="picFile" accept="image/*"></div>
+        <div id="picEditor" class="pic-editor" style="display:none">
+          <canvas id="picCanvas" width="300" height="300"></canvas>
+          <div class="row"><label>图片缩放</label><input type="range" id="picZoom" min="50" max="300" step="1" value="100"><span class="val" id="v_picZoom">100%</span></div>
+          <div class="btns"><button class="btn" onclick="resetPicView()">重置位置与缩放</button></div>
+          <div class="hint">拖动或滚轮/滑块调整位置与缩放，蓝框内为 240×240 显示范围。</div>
+        </div>
+        <div class="btns" style="margin-top:10px">
+          <button class="btn primary" onclick="uploadPic()">上传并显示</button>
+          <button class="btn danger" onclick="deletePic()">删除图片</button>
+        </div>
+        <div class="hint">静态图裁剪为 240×240 显示；GIF 解析全部帧压缩后循环播放（超出容量自动抽帧）。单击功能键或上方场景按钮切换场景。</div>
+      </section>
     </div>
-    <div class="row" style="margin-top:12px"><label>烟花频率（1 慢 ~ 4 快）</label><input type="range" data-key="fireworkFreq" min="1" max="4" step="1"><span class="val" id="v_fireworkFreq">2 档</span></div>
-    <div class="hint">大烟花范围更大、下坠更久；随机模式在常规/心形/笑脸间切换。频率 1~4 档：默认 2 档约 0.7~1.9 秒/发，1 档约 0.9~2.3 秒，4 档约 0.3~1.1 秒。</div>
-    <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="act('launchFirework')">立即发射</button></div>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2>状态</h2>
-    <div class="grid2">
-      <div class="stat"><div class="k">鱼的数量</div><div class="v" id="stFish">-</div></div>
-      <div class="stat"><div class="k">最大体型</div><div class="v" id="stBody">-</div></div>
-      <div class="stat"><div class="k">水质</div><div class="v" id="stWater">-</div><div class="bar"><i id="barWater"></i></div></div>
-      <div class="stat"><div class="k">已喂食次数</div><div class="v" id="stFed">-</div></div>
+  <!-- 06 系统与网络 -->
+  <div class="group" id="g6">
+    <div class="group-head"><span class="no">06</span><h3>系统与网络</h3><span class="desc">WiFi 配网与设备维护</span></div>
+    <div class="grid">
+      <section class="card wide">
+        <h2>WiFi 配网</h2>
+        <div class="grid2">
+          <div class="field"><label>路由器 WiFi 名称</label><input type="text" id="wifiSsid" maxlength="32" placeholder="SSID"></div>
+          <div class="field"><label>WiFi 密码</label><input type="password" id="wifiPass" maxlength="64" placeholder="密码（开放网络留空）"></div>
+        </div>
+        <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="saveWifi()">保存并连接</button></div>
+        <div class="hint" id="wifiHint">双击功能键开启热点 CyberAquarium-XXXX（120 秒），连接后访问 192.168.4.1 配网；之后可在同一局域网通过设备 IP 访问。</div>
+      </section>
     </div>
-  </section>
-
-  <section class="card">
-    <h2>快捷操作</h2>
-    <div class="btns">
-      <button class="btn primary" onclick="act('feed')">手动喂食</button>
-      <button class="btn" onclick="act('water')">换水</button>
-      <button class="btn danger" onclick="resetFish()">重置鱼群</button>
-      <button class="btn" onclick="location.reload()">刷新页面</button>
-    </div>
-    <div class="hint">手动喂食按当前「每次震动投食量」撒鱼食。</div>
-  </section>
-
-  <section class="card wide">
-    <h2>鱼群盘点</h2>
-    <div id="fishList"><div class="hint">暂无鱼群数据</div></div>
-  </section>
-
-  <section class="card wide">
-    <h2>WiFi 配网</h2>
-    <div class="grid2">
-      <div class="field"><label>路由器 WiFi 名称</label><input type="text" id="wifiSsid" maxlength="32" placeholder="SSID"></div>
-      <div class="field"><label>WiFi 密码</label><input type="password" id="wifiPass" maxlength="64" placeholder="密码（开放网络留空）"></div>
-    </div>
-    <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="saveWifi()">保存并连接</button></div>
-    <div class="hint" id="wifiHint">双击功能键开启热点 CyberAquarium-XXXX（120 秒），连接后访问 192.168.4.1 配网；之后可在同一局域网通过设备 IP 访问。</div>
-  </section>
+  </div>
 
 </main>
 <footer>设置自动保存到设备闪存，断电重启不丢失</footer>
