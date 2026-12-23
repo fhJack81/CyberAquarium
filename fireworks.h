@@ -14,5 +14,6 @@ void fireworksUpdate(float dt);
 // 绘制烟花画面到画布
 void fireworksRender(uint32_t nowMs);
 
-// 发射一发烟花；manual=true 表示网页「立即发射」手动触发
-void fireworksLaunch(bool manual);
+// 发射一发烟花；manual=true 表示网页「立即发射」手动触发；
+// 返回是否成功发射（粒子槽位/火箭槽位不足时返回 false）
+bool fireworksLaunch(bool manual);

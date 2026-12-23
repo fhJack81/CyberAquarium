@@ -58,6 +58,7 @@ static String buildStateJson() {
   s["autoCull"] = settings.autoCull;
   s["predationProb"] = settings.predationProb;
   s["fishCount"] = settings.fishCount;
+  s["fishLimit"] = settings.fishLimit;
   s["speciesMask"] = settings.speciesMask;
   s["autoBreed"] = settings.autoBreed;
   s["hatchTime"] = settings.hatchTime;
@@ -67,13 +68,14 @@ static String buildStateJson() {
   s["offsetY"] = settings.offsetY;
   s["swimSpeed"] = settings.swimSpeed;
   s["fireworkStyle"] = settings.fireworkStyle;
+  s["fireworkFreq"] = settings.fireworkFreq;
   s["tiltAxis"] = settings.tiltAxis;
   s["tiltInvert"] = settings.tiltInvert;
 
   // ---- status ----
   JsonObject st = doc["status"].to<JsonObject>();
   st["fishCount"] = fishCount();
-  st["maxFish"] = MAX_FISH;
+  st["maxFish"] = settings.fishLimit;
   st["maxBodyPx"] = fishMaxBodyPx();
   st["waterQuality"] = fishWaterQuality();
   st["fedCount"] = rt.fedCount;
@@ -148,6 +150,7 @@ static void handlePostSettings() {
   }
   JsonObject o = doc.as<JsonObject>();
   uint8_t oldFishCount = settings.fishCount;
+  uint8_t oldFishLimit = settings.fishLimit;
 
   // 逐项读取存在的字段
   if (o["scene"].is<int>()) {
@@ -166,6 +169,7 @@ static void handlePostSettings() {
   if (o["autoCull"].is<bool>()) settings.autoCull = o["autoCull"].as<bool>();
   if (o["predationProb"].is<int>()) settings.predationProb = (uint8_t)o["predationProb"].as<int>();
   if (o["fishCount"].is<int>()) settings.fishCount = (uint8_t)o["fishCount"].as<int>();
+  if (o["fishLimit"].is<int>()) settings.fishLimit = (uint8_t)o["fishLimit"].as<int>();
   if (o["speciesMask"].is<int>()) settings.speciesMask = (uint8_t)o["speciesMask"].as<int>();
   if (o["autoBreed"].is<bool>()) settings.autoBreed = o["autoBreed"].as<bool>();
   if (o["hatchTime"].is<int>()) settings.hatchTime = (uint16_t)o["hatchTime"].as<int>();
@@ -175,6 +179,7 @@ static void handlePostSettings() {
   if (o["offsetY"].is<int>()) settings.offsetY = (int8_t)o["offsetY"].as<int>();
   if (o["swimSpeed"].is<int>()) settings.swimSpeed = (uint8_t)o["swimSpeed"].as<int>();
   if (o["fireworkStyle"].is<int>()) settings.fireworkStyle = (uint8_t)o["fireworkStyle"].as<int>();
+  if (o["fireworkFreq"].is<int>()) settings.fireworkFreq = (uint8_t)o["fireworkFreq"].as<int>();
   if (o["tiltAxis"].is<int>()) settings.tiltAxis = (uint8_t)o["tiltAxis"].as<int>();
   if (o["tiltInvert"].is<bool>()) settings.tiltInvert = o["tiltInvert"].as<bool>();
 
@@ -182,6 +187,10 @@ static void handlePostSettings() {
   settingsSave();
   applyOutputSettings();
 
+  // 鱼群总数上限调小时立即移除超出上限的鱼/鱼卵
+  if (settings.fishLimit != oldFishLimit) {
+    fishTrimToLimit();
+  }
   // 鱼的数量变化时立即增减鱼群
   if (settings.fishCount != oldFishCount) {
     fishAdjustCount(settings.fishCount);
@@ -215,7 +224,7 @@ static void handlePostAction() {
     bool ok = doBreedNow();
     s_server.send(200, "application/json; charset=utf-8",
                   ok ? "{\"ok\":true,\"msg\":\"已产下鱼卵\"}"
-                     : "{\"ok\":false,\"msg\":\"暂不能产卵：需要成年非中华鲟鱼且鱼群未满\"}");
+                     : "{\"ok\":false,\"msg\":\"暂不能产卵：需要成年鱼且鱼群未满\"}");
   } else if (act == "launchFirework") {
     forceLaunchFirework();
     s_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");

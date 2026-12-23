@@ -20,7 +20,8 @@ void settingsDefaults() {
   settings.autoCull = false;
   settings.predationProb = 65;
   settings.fishCount = 8;
-  // 默认只勾选原有两种鱼，保持旧版行为
+  settings.fishLimit = 8;  // 鱼群总数上限默认 8 条（可调 6~12）
+  // 默认勾选两种普通鱼，彩蛋鱼开关默认关闭
   settings.speciesMask = (1u << FISH_NEON) | (1u << FISH_ANGEL);
   settings.autoBreed = true;
   settings.hatchTime = 60;
@@ -30,6 +31,7 @@ void settingsDefaults() {
   settings.offsetY = 0;
   settings.swimSpeed = 5;
   settings.fireworkStyle = 0;  // 默认随机（常规 / 心形 / 笑脸之间随机）
+  settings.fireworkFreq = 2;   // 烟花频率默认 2 档（约 0.7~1.9 秒一发）
   settings.tiltAxis = 0;       // 默认传感器 X 轴为现实左右方向
   settings.tiltInvert = false; // 默认不反转水面倾斜方向
 }
@@ -48,12 +50,15 @@ void settingsClamp() {
   if (settings.maxSize < 1) settings.maxSize = 1;
   if (settings.maxSize > 10) settings.maxSize = 10;
   if (settings.predationProb > 100) settings.predationProb = 100;
+  if (settings.fishLimit < 6) settings.fishLimit = 6;
+  if (settings.fishLimit > MAX_FISH) settings.fishLimit = MAX_FISH;
   if (settings.fishCount < 3) settings.fishCount = 3;
-  if (settings.fishCount > 6) settings.fishCount = 6;
-  // 鱼种位掩码只保留有效位，且至少勾选一种（全 0 时恢复默认的原有两种）
-  settings.speciesMask &= FISH_SPECIES_MASK_ALL;
-  if (settings.speciesMask == 0) {
-    settings.speciesMask = (1u << FISH_NEON) | (1u << FISH_ANGEL);
+  if (settings.fishCount > MAX_FISH) settings.fishCount = MAX_FISH;
+  if (settings.fishCount > settings.fishLimit) settings.fishCount = settings.fishLimit;
+  // 鱼种开关只保留 bit0~bit2；至少保留一种普通鱼
+  settings.speciesMask &= (FISH_MASK_NORMAL | FISH_MASK_BONUS);
+  if ((settings.speciesMask & FISH_MASK_NORMAL) == 0) {
+    settings.speciesMask |= (1u << FISH_NEON);
   }
   if (settings.hatchTime < 20) settings.hatchTime = 20;
   if (settings.hatchTime > 300) settings.hatchTime = 300;
@@ -69,6 +74,8 @@ void settingsClamp() {
   if (settings.swimSpeed > 10) settings.swimSpeed = 10;
   // 烟花花式：0 随机 / 1 常规 / 2 心形 / 3 笑脸；非法值回落到随机
   if (settings.fireworkStyle > 3) settings.fireworkStyle = 0;
+  if (settings.fireworkFreq < 1) settings.fireworkFreq = 1;
+  if (settings.fireworkFreq > 4) settings.fireworkFreq = 4;
   // 水面左右轴只允许 X / Y 两种
   if (settings.tiltAxis > 1) settings.tiltAxis = 0;
 }
@@ -99,7 +106,11 @@ void settingsLoad() {
   settings.autoCull = prefs.getBool("cull", settings.autoCull);
   settings.predationProb = prefs.getUChar("pred", settings.predationProb);
   settings.fishCount = prefs.getUChar("fnum", settings.fishCount);
-  settings.speciesMask = prefs.getUChar("spsm", settings.speciesMask);
+  settings.fishLimit = prefs.getUChar("flim", settings.fishLimit);
+  // 兼容旧版位掩码：旧位2~4（三种稀有鱼各自勾选）合并为彩蛋鱼总开关 bit2
+  uint8_t rawMask = prefs.getUChar("spsm", settings.speciesMask);
+  bool legacyBonus = (rawMask & 0x1Cu) != 0;  // 旧 bit2/3/4
+  settings.speciesMask = (uint8_t)((rawMask & FISH_MASK_NORMAL) | (legacyBonus ? FISH_MASK_BONUS : 0));
   settings.autoBreed = prefs.getBool("abreed", settings.autoBreed);
   settings.hatchTime = prefs.getUShort("hatch", settings.hatchTime);
   settings.brightness = prefs.getUChar("bl", settings.brightness);
@@ -108,6 +119,7 @@ void settingsLoad() {
   settings.offsetY = (int8_t)prefs.getChar("oy", (char)settings.offsetY);
   settings.swimSpeed = prefs.getUChar("swim", settings.swimSpeed);
   settings.fireworkStyle = prefs.getUChar("fws", settings.fireworkStyle);
+  settings.fireworkFreq = prefs.getUChar("fwfr", settings.fireworkFreq);
   settings.tiltAxis = prefs.getUChar("taxis", settings.tiltAxis);
   settings.tiltInvert = prefs.getBool("tinvert", settings.tiltInvert);
   prefs.end();
@@ -132,6 +144,7 @@ void settingsSave() {
   prefs.putBool("cull", settings.autoCull);
   prefs.putUChar("pred", settings.predationProb);
   prefs.putUChar("fnum", settings.fishCount);
+  prefs.putUChar("flim", settings.fishLimit);
   prefs.putUChar("spsm", settings.speciesMask);
   prefs.putBool("abreed", settings.autoBreed);
   prefs.putUShort("hatch", settings.hatchTime);
@@ -141,6 +154,7 @@ void settingsSave() {
   prefs.putChar("oy", (char)settings.offsetY);
   prefs.putUChar("swim", settings.swimSpeed);
   prefs.putUChar("fws", settings.fireworkStyle);
+  prefs.putUChar("fwfr", settings.fireworkFreq);
   prefs.putUChar("taxis", settings.tiltAxis);
   prefs.putBool("tinvert", settings.tiltInvert);
   prefs.end();

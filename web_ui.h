@@ -110,7 +110,18 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .sp-item input{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--blue);cursor:pointer}
 .sp-item b{display:block;font-size:13px;font-weight:600;color:var(--text);line-height:1.45}
 .sp-item span{display:block;font-size:12px;color:var(--slate);line-height:1.45}
-@media(max-width:600px){.sp-list{grid-template-columns:1fr}}
+.sp-icon{display:block;width:64px;height:32px;flex:none;margin-top:2px;border-radius:6px;background:#071b2c;image-rendering:pixelated}
+.sp-sub{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 8px;font-size:13px;color:var(--text2)}
+.sp-sub b{font-weight:600;color:var(--text)}
+.sp-sub .sp-tip{font-size:12px;color:var(--slate)}
+.sp-toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--text2);cursor:pointer}
+.sp-toggle input{width:16px;height:16px;accent-color:var(--blue);cursor:pointer;margin:0}
+.sp-list.sp-three{grid-template-columns:repeat(3,1fr)}
+.sp-list.sp-three .sp-item{flex-direction:column;align-items:center;text-align:center;gap:6px;padding:8px 6px}
+.sp-list.sp-three .sp-icon{margin-top:0}
+.sp-item.sp-static{cursor:default}
+.sp-item.sp-static:hover{border-color:var(--border2);background:#fff}
+@media(max-width:600px){.sp-list{grid-template-columns:1fr}.sp-list.sp-three{grid-template-columns:repeat(3,1fr)}.sp-list.sp-three .sp-icon{width:52px;height:26px}}
 .pic-editor{margin-top:12px}
 .pic-editor canvas{display:block;width:100%;max-width:360px;height:auto;margin:0 auto;border:1px solid var(--border2);
   border-radius:var(--r-btn);background:#000;touch-action:none;cursor:grab;box-shadow:var(--sh1)}
@@ -163,7 +174,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <label>自动轮播（20 秒切换场景）</label>
       <label class="switch"><input type="checkbox" id="autoCarousel"><span></span></label>
     </div>
-    <div class="hint">功能键：单击切换场景（鱼缸 → 烟花 → 图片）；双击重新开启配网热点 120 秒；长按 5 秒恢复出厂设置。</div>
+    <div class="hint">单击切换场景；双击开配网热点 120 秒；长按 5 秒恢复出厂。</div>
   </section>
 
   <section class="card wide">
@@ -174,13 +185,13 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <canvas id="picCanvas" width="300" height="300"></canvas>
       <div class="row"><label>图片缩放</label><input type="range" id="picZoom" min="50" max="300" step="1" value="100"><span class="val" id="v_picZoom">100%</span></div>
       <div class="btns"><button class="btn" onclick="resetPicView()">重置位置与缩放</button></div>
-      <div class="hint">拖动图片可移动位置，滚轮或滑块可放大缩小；蓝色框内为屏幕 240x240 的实际显示范围，框外暗色区域不会被显示。</div>
+      <div class="hint">拖动或滚轮/滑块调整位置与缩放，蓝框内为 240×240 显示范围。</div>
     </div>
     <div class="btns" style="margin-top:10px">
       <button class="btn primary" onclick="uploadPic()">上传并显示</button>
       <button class="btn danger" onclick="deletePic()">删除图片</button>
     </div>
-    <div class="hint">静态图按上方范围框裁剪并转换为 240x240 RGB565 后上传，静态展示；GIF 动图会解析全部帧，转为 240x240 全局 256 色调色板 + RLE 压缩后循环播放（体积超出闪存容量时自动抽帧）。单击功能键或上方「场景」按钮可在 鱼缸 / 烟花 / 图片 之间切换。</div>
+    <div class="hint">静态图裁剪为 240×240 显示；GIF 解析全部帧压缩后循环播放（超出容量自动抽帧）。单击功能键或上方场景按钮切换场景。</div>
   </section>
 
   <section class="card">
@@ -189,7 +200,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
     <div class="row"><label>震动灵敏度</label><input type="range" data-key="tapSensitivity" min="1" max="10" step="1"><span class="val" id="v_tapSensitivity">5</span></div>
     <div class="row"><label>生长速度</label><input type="range" data-key="growthSpeed" min="1" max="10" step="1"><span class="val" id="v_growthSpeed">5</span></div>
     <div class="row"><label>体型上限</label><input type="range" data-key="maxSize" min="1" max="10" step="1"><span class="val" id="v_maxSize">6</span></div>
-    <div class="hint">轻敲一下棱镜顶部或晃动鱼缸即可投食，角度不限；觉得没反应就调高灵敏度，觉得撒太多就调低投食量。</div>
+    <div class="hint">轻敲棱镜顶部或晃动鱼缸即可投食；没反应调高灵敏度，撒太多调低投食量。</div>
   </section>
 
   <section class="card">
@@ -202,26 +213,34 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <label>自动淘汰（默认关闭）</label>
       <label class="switch"><input type="checkbox" id="autoCull"><span></span></label>
     </div>
-    <div class="hint">关闭自动淘汰时鱼不会减少；开启后水质很差时才会淘汰体长最小的鱼。点下方「换水」可让水质恢复清澈。</div>
+    <div class="hint">开启自动淘汰后，水质很差时淘汰最小的鱼；点「换水」恢复水质。</div>
   </section>
 
   <section class="card">
     <h2>捕食</h2>
     <div class="row"><label>捕食概率（抢食积极程度）</label><input type="range" data-key="predationProb" min="0" max="100" step="5"><span class="val" id="v_predationProb">65%</span></div>
-    <div class="row"><label>鱼的数量（初始 3~6 条）</label><input type="range" data-key="fishCount" min="3" max="6" step="1"><span class="val" id="v_fishCount">8</span></div>
-    <div class="hint">ESP32-C3 无扩展内存，鱼群硬性上限 8 条（含鱼卵占位），调整鱼的数量会立即增减鱼群。</div>
+    <div class="row"><label>鱼群总数上限（6~12 条）</label><input type="range" data-key="fishLimit" min="6" max="12" step="1"><span class="val" id="v_fishLimit">8</span></div>
+    <div class="row"><label>鱼的数量（3 条 ~ 上限）</label><input type="range" data-key="fishCount" min="3" max="12" step="1"><span class="val" id="v_fishCount">8</span></div>
+    <div class="hint">总数上限 6~12 条（默认 8，含鱼卵），调小会立即移除超出的鱼；调整数量会立即增减鱼群。</div>
   </section>
 
   <section class="card">
     <h2>鱼种选择</h2>
     <div class="sp-list" id="spList">
-      <label class="sp-item"><input type="checkbox" data-sp="0"><div><b>霓虹鱼</b><span>椭圆鱼身、分叉尾，紫/粉/蓝青等随机配色</span></div></label>
-      <label class="sp-item"><input type="checkbox" data-sp="1"><div><b>天使鱼</b><span>高身长鳍，橙色系配色（色相绑定造型）</span></div></label>
-      <label class="sp-item"><input type="checkbox" data-sp="2"><div><b>中华鲟</b><span>长吻、骨板、歪尾，灰橄榄配色；全场最多 1 条</span></div></label>
-      <label class="sp-item"><input type="checkbox" data-sp="3"><div><b>小丑鱼</b><span>橙底三条白环纹，圆润身形，固定配色</span></div></label>
-      <label class="sp-item"><input type="checkbox" data-sp="4"><div><b>河豚</b><span>黄褐圆身带小刺、浅色腹部，固定配色</span></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="0"><canvas class="sp-icon" data-icon="0" width="36" height="18"></canvas><div><b>霓虹鱼</b></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="1"><canvas class="sp-icon" data-icon="1" width="36" height="18"></canvas><div><b>天使鱼</b></div></label>
     </div>
-    <div class="hint">勾选可出现的鱼种（可多选，至少保留 1 种）。修改只影响之后新增或出生的鱼，缸内现有鱼不变；繁殖出的幼鱼继承亲鱼种类（双亲不同时随机继承其中一种）。中华鲟全场最多同时存在 1 条：已勾选但缸内已有中华鲟（或鱼卵）时，不会再生成第二条。</div>
+    <div class="sp-sub">
+      <b>彩蛋鱼</b>
+      <label class="sp-toggle"><input type="checkbox" id="bonusEnable">开启彩蛋鱼</label>
+      <span class="sp-tip">每种 1/3 概率 · 全场最多 1 条</span>
+    </div>
+    <div class="sp-list sp-three" id="bonusList">
+      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="2" width="36" height="18"></canvas><div><b>中华鲟</b></div></div>
+      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="3" width="36" height="18"></canvas><div><b>小丑鱼</b></div></div>
+      <div class="sp-item sp-static"><canvas class="sp-icon" data-icon="4" width="36" height="18"></canvas><div><b>河豚</b></div></div>
+    </div>
+    <div class="hint">普通鱼至少勾选 1 种，只影响之后新增或出生的鱼，幼鱼继承亲鱼种类。开启彩蛋鱼后，普通鱼卵有 20% 概率成为彩蛋鱼卵，孵化时从三种彩蛋鱼中等概率孵出一种；彩蛋鱼与彩蛋卵合计最多占 1 个名额，彩蛋亲鱼的卵需等亲鱼淘汰后孵化。</div>
   </section>
 
   <section class="card">
@@ -253,7 +272,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <label>水面倾斜方向反转</label>
       <label class="switch"><input type="checkbox" id="tiltInvert"><span></span></label>
     </div>
-    <div class="hint">水面左右轴用于校准倾斜方向：选定后只有左右倾斜会带动水面，前后倾斜时水面保持不变；若左右倾斜时水面方向相反，打开「水面倾斜方向反转」即可。点方向立即生效，横放、竖放、倒装都能把画面摆正；BL 接 GPIO5 时可调光并自动记住亮度；BL 接 3.3V 则固定最亮。</div>
+    <div class="hint">水面左右轴：仅左右倾斜影响水面，方向相反时开启反转。方向设置即时生效；BL 接 GPIO5 可调光，接 3.3V 则常亮。</div>
   </section>
 
   <section class="card">
@@ -261,7 +280,8 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
     <div class="seg" id="segFw">
       <button data-v="0">随机</button><button data-v="1">常规</button><button data-v="2">心形</button><button data-v="3">笑脸</button>
     </div>
-    <div class="hint">常规烟花会随机混入大烟花（爆炸范围更大、下落持续更久）；随机模式在常规、心形、笑脸之间随机切换。</div>
+    <div class="row" style="margin-top:12px"><label>烟花频率（1 慢 ~ 4 快）</label><input type="range" data-key="fireworkFreq" min="1" max="4" step="1"><span class="val" id="v_fireworkFreq">2 档</span></div>
+    <div class="hint">大烟花范围更大、下坠更久；随机模式在常规/心形/笑脸间切换。频率 1~4 档：默认 2 档约 0.7~1.9 秒/发，1 档约 0.9~2.3 秒，4 档约 0.3~1.1 秒。</div>
     <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="act('launchFirework')">立即发射</button></div>
   </section>
 
@@ -283,7 +303,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <button class="btn danger" onclick="resetFish()">重置鱼群</button>
       <button class="btn" onclick="location.reload()">刷新页面</button>
     </div>
-    <div class="hint">手动喂食与敲击投食效果一样，按当前「每次震动投食量」撒下鱼食。</div>
+    <div class="hint">手动喂食按当前「每次震动投食量」撒鱼食。</div>
   </section>
 
   <section class="card wide">
@@ -298,7 +318,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <div class="field"><label>WiFi 密码</label><input type="password" id="wifiPass" maxlength="64" placeholder="密码（开放网络留空）"></div>
     </div>
     <div class="btns" style="margin-top:10px"><button class="btn primary" onclick="saveWifi()">保存并连接</button></div>
-    <div class="hint" id="wifiHint">配网方法：双击功能键开启热点 CyberAquarium-XXXX（120 秒），手机连接该热点后浏览器访问 192.168.4.1。保存路由器 WiFi 后，手机和电脑可在同一局域网内通过控制台显示的设备 IP 访问。</div>
+    <div class="hint" id="wifiHint">双击功能键开启热点 CyberAquarium-XXXX（120 秒），连接后访问 192.168.4.1 配网；之后可在同一局域网通过设备 IP 访问。</div>
   </section>
 
 </main>
@@ -670,6 +690,7 @@ function pill(id,text,cls){var el=$(id);el.textContent=text;el.className='pill'+
 function fmt(key,v){
   if(key==='predationProb'||key==='brightness') return v+'%';
   if(key==='hatchTime') return v+'s';
+  if(key==='fireworkFreq') return v+' 档';
   return ''+v;
 }
 function queueSet(key,val){
@@ -707,22 +728,217 @@ function bindSwitches(){
     })(ids[i]);
   }
 }
-/* 鱼种多选：把勾选状态合并为位掩码提交，至少保留一种 */
+/* 读取页面当前鱼种开关：bit0 霓虹鱼 / bit1 天使鱼 / bit2 彩蛋鱼总开关 */
+function currentSpeciesMask(){
+  var mask=0, all=document.querySelectorAll('#spList input[data-sp]');
+  for(var k=0;k<all.length;k++){
+    if(all[k].checked) mask|=(1<<parseInt(all[k].getAttribute('data-sp'),10));
+  }
+  var be=$('bonusEnable');
+  if(be&&be.checked) mask|=4;
+  return mask;
+}
+/* 提交鱼种开关到设备 */
+function commitSpeciesMask(mask){
+  if(st) st.settings.speciesMask=mask;
+  markDirty('speciesMask',mask);
+  queueSet('speciesMask',mask);
+}
+/* 鱼种选择：普通鱼多选（至少 1 种）+ 彩蛋鱼总开关 */
 function bindSpecies(){
   var els=document.querySelectorAll('#spList input[data-sp]');
   for(var i=0;i<els.length;i++){
     (function(el){
       el.addEventListener('change',function(){
-        var mask=0, all=document.querySelectorAll('#spList input[data-sp]');
+        var normal=0, all=document.querySelectorAll('#spList input[data-sp]');
         for(var k=0;k<all.length;k++){
-          if(all[k].checked) mask|=(1<<parseInt(all[k].getAttribute('data-sp'),10));
+          if(all[k].checked) normal|=(1<<parseInt(all[k].getAttribute('data-sp'),10));
         }
-        if(mask===0){ el.checked=true; toast('至少保留 1 种鱼'); return; }
-        if(st) st.settings.speciesMask=mask;
-        markDirty('speciesMask',mask);
-        queueSet('speciesMask',mask);
+        if(normal===0){ el.checked=true; toast('至少保留 1 种普通鱼'); return; }
+        commitSpeciesMask(currentSpeciesMask());
       });
     })(els[i]);
+  }
+  var be=$('bonusEnable');
+  if(be) be.addEventListener('change',function(){ commitSpeciesMask(currentSpeciesMask()); });
+}
+/* 绘制鱼类选择区的像素风示意图（36x18 逻辑像素，CSS 放大 2 倍） */
+function drawSpeciesIcons(){
+  var list=document.querySelectorAll('#spList canvas.sp-icon, #bonusList canvas.sp-icon');
+  for(var i=0;i<list.length;i++){
+    drawSpeciesIcon(list[i],parseInt(list[i].getAttribute('data-icon'),10));
+  }
+}
+function drawSpeciesIcon(cv,id){
+  var c=cv.getContext('2d'), W=36, H=18;
+  c.fillStyle='#071b2c'; c.fillRect(0,0,W,H);
+  c.fillStyle='#0e2a36'; c.fillRect(0,16,W,2);
+  function P(x,y,col){ if(x<0||y<0||x>=W||y>=H) return; c.fillStyle=col; c.fillRect(x,y,1,1); }
+  function inTri(px,py,ax,ay,bx,by,cx,cy){
+    var d1=(px-bx)*(ay-by)-(ax-bx)*(py-by);
+    var d2=(px-cx)*(by-cy)-(bx-cx)*(py-cy);
+    var d3=(px-ax)*(cy-ay)-(cx-ax)*(py-ay);
+    var neg=(d1<0)||(d2<0)||(d3<0), pos=(d1>0)||(d2>0)||(d3>0);
+    return !(neg&&pos);
+  }
+  function inCap(px,py,ax,ay,bx,by,r0,r1){
+    var dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy, t=0;
+    if(len2>0.0001){
+      t=((px-ax)*dx+(py-ay)*dy)/len2;
+      if(t<0) t=0;
+      if(t>1) t=1;
+    }
+    var ccx=ax+dx*t, ccy=ay+dy*t;
+    var dist2=(px-ccx)*(px-ccx)+(py-ccy)*(py-ccy);
+    var r=r0+(r1-r0)*t;
+    return dist2<=r*r;
+  }
+  var body,tail,fin,mask,x,y,col,edge;
+  if(id===0){
+    /* 霓虹鱼：椭圆鱼身 + 分叉三角尾 + 青蓝霓虹描边 */
+    body=function(px,py){ var dx=(px-19)/7.0, dy=(py-9)/3.8; return dx*dx+dy*dy<=1; };
+    tail=function(px,py){ return inTri(px,py,11.5,9,5.5,5.5,5.5,12.5); };
+    fin=function(px,py){ return inTri(px,py,14,6.3,18,3.2,23,6.3); };
+    mask=function(px,py){ return body(px,py)||tail(px,py)||fin(px,py); };
+    for(y=1;y<H-2;y++) for(x=3;x<W-2;x++){
+      if(!mask(x,y)) continue;
+      edge=!mask(x-1,y)||!mask(x+1,y)||!mask(x,y-1)||!mask(x,y+1);
+      if(edge) col=((x+y)&3)===0?'#b8f4ff':'#4ecfe8';
+      else if(body(x,y)){
+        var ny=(y-9)/3.8;
+        col=ny<-0.25?'#2f8fa8':(ny>0.35?'#1e6478':'#237a92');
+        if((x+y*2)%4===0&&Math.abs(ny)<0.7) col='#3fb7cc';
+      } else if(tail(x,y)) col=((x+y)%3===0)?'#1f6f86':'#2a8fa8';
+      else col='#1c5d72';
+      P(x,y,col);
+    }
+    P(22,8,'#f8fbff'); P(23,8,'#f8fbff'); P(22,9,'#f8fbff'); P(23,9,'#0a0c14');
+  } else if(id===1){
+    /* 天使鱼：高身长鳍 + 橙色系 */
+    body=function(px,py){ var dx=(px-19)/6.0, dy=(py-9)/4.6; return dx*dx+dy*dy<=1; };
+    tail=function(px,py){ return inTri(px,py,12,9,6,5,6,13); };
+    fin=function(px,py){ return inTri(px,py,13,6.5,19,1.5,26,6.5)||inTri(px,py,13,11.5,19,16.5,26,11.5); };
+    mask=function(px,py){ return body(px,py)||tail(px,py)||fin(px,py); };
+    for(y=1;y<H-2;y++) for(x=3;x<W-2;x++){
+      if(!mask(x,y)) continue;
+      edge=!mask(x-1,y)||!mask(x+1,y)||!mask(x,y-1)||!mask(x,y+1);
+      if(edge) col=((x+y)&3)===0?'#fff8e6':'#ffe3b0';
+      else if(body(x,y)){
+        var ay=(y-9)/4.6;
+        col=ay<-0.3?'#ff7a1f':(ay>0.42?'#ffb25c':'#ff8c2a');
+        if((x%4)===0&&Math.abs(ay)<0.72) col='#ff9d3c';
+      } else if(tail(x,y)) col=((x+y)%3===0)?'#e06a1c':'#ff8f33';
+      else col='#d95f18';
+      P(x,y,col);
+    }
+    P(22,8,'#f8fbff'); P(23,8,'#f8fbff'); P(22,9,'#f8fbff'); P(23,9,'#0a0c14');
+  } else if(id===2){
+    /* 中华鲟：背部较粗、向尾部收细的身体 + 短头长嘴 + 前移背鳍 + 细尾 */
+    var ix=18, iy=9, ia=8, ib=ia*0.28, il=ia*1.22, irx=0.98*il, ishift=irx-0.78*il;
+    body=function(px,py){
+      var lx=px-ix, ly=py-iy;
+      var ex=(lx+0.05*il)/irx;
+      if(ex>-1&&ex<1){
+        var shape=Math.sqrt(1-ex*ex), bias=1+0.32*ex;
+        var half=(ly<0)?(ib*shape*1.12*bias):(ib*shape*0.90*bias);
+        if(Math.abs(ly)<=half) return true;
+      }
+      var hx=lx-ishift;
+      if(hx>=0.50*il&&hx<=1.38*il){
+        var t=(hx-0.50*il)/(0.88*il), yc=-0.45*ib*t, hh=ib*(0.80-0.55*t);
+        if(Math.abs(ly-yc)<=hh) return true;
+      }
+      return false;
+    };
+    tail=function(px,py){
+      var tx=(px-ix)+ishift, ty=py-iy;
+      return inCap(tx,ty,-0.62*il,-0.06*ia,-1.30*il,-0.62*ia,0.22*ia,0.095*ia)
+          || inCap(tx,ty,-0.60*il,0.10*ia,-1.10*il,0.38*ia,0.18*ia,0.08*ia)
+          || inCap(tx,ty,-0.55*il,0,-0.92*il,-0.02*ia,0.21*ia,0.145*ia);
+    };
+    fin=function(px,py){
+      var lx=px-ix, ly=py-iy;
+      return inTri(lx,ly,-0.72*il,-0.80*ib,-0.60*il,-2.30*ib,-0.28*il,-0.75*ib)
+          || inTri(lx,ly,0.35*il,0.55*ib,-0.14*il,2.50*ib,-0.10*il,0.50*ib)
+          || inTri(lx,ly,-0.60*il,0.75*ib,-0.45*il,2.00*ib,-0.30*il,0.80*ib);
+    };
+    mask=function(px,py){ return body(px,py)||tail(px,py)||fin(px,py); };
+    var topY=[], botY=[], xx, yy, t2, b2;
+    for(xx=0;xx<W;xx++){
+      t2=-1; b2=-1;
+      for(yy=0;yy<H;yy++) if(body(xx,yy)){ if(t2<0) t2=yy; b2=yy; }
+      topY[xx]=t2; botY[xx]=b2;
+    }
+    for(y=1;y<H-2;y++) for(x=3;x<W-2;x++){
+      if(!mask(x,y)) continue;
+      edge=!mask(x-1,y)||!mask(x+1,y)||!mask(x,y-1)||!mask(x,y+1);
+      if(edge) col=((x+y)&3)===0?'#f2eed4':'#b9bd9c';
+      else if(body(x,y)){
+        var ty=topY[x], by=botY[x], mid=(ty+by)/2, half=Math.max(1,(by-ty)/2), ey=(y-mid)/half;
+        var lxb=x-ix;
+        var sc=lxb>=(-0.05*il-irx+0.06*il)&&lxb<=(0.50*il+ishift);
+        if(sc&&y===ty+1&&(x&1)===0) col='#efe9cf';
+        else if(sc&&y===Math.round(mid)&&(x&1)===0&&y>ty+1&&y<by) col='#d6d6b8';
+        else if(sc&&y===by-1&&(x%3)===0&&y>ty+1&&y<Math.round(mid)) col='#9aa383';
+        else{
+          col=ey<-0.28?'#646845':(ey>0.42?'#8b8f76':'#3f4b3b');
+          if((x%4)===1&&Math.abs(ey)<0.72) col='#58624a';
+        }
+      } else if(tail(x,y)) col=((x+y)%3===0)?'#3a4536':'#2a3529';
+      else col=((x+y)&1)===0?'#364231':'#283327';
+      P(x,y,col);
+    }
+    var exEye=ix+Math.round(il*0.55+ishift), eyEye=iy+Math.round(-ib*0.35);
+    P(exEye,eyEye,'#f8fbff'); P(exEye+1,eyEye,'#f8fbff'); P(exEye,eyEye+1,'#f8fbff'); P(exEye+1,eyEye+1,'#0a0c14');
+  } else if(id===3){
+    /* 小丑鱼：圆润身体 + 三条带深色边的白环纹 + 圆扇形尾 */
+    body=function(px,py){ var dx=(px-19.5)/7.4, dy=(py-9)/4.4; return dx*dx+dy*dy<=1; };
+    tail=function(px,py){ var dx=(px-10.5)/3.2, dy=(py-9)/2.6; return dx*dx+dy*dy<=1; };
+    fin=function(px,py){ return inTri(px,py,14,6.5,19,2.8,26,6.5)||inTri(px,py,15,11.5,17,14.5,20,11.8); };
+    mask=function(px,py){ return body(px,py)||tail(px,py)||fin(px,py); };
+    for(y=1;y<H-2;y++) for(x=3;x<W-2;x++){
+      if(!mask(x,y)) continue;
+      edge=!mask(x-1,y)||!mask(x+1,y)||!mask(x,y-1)||!mask(x,y+1);
+      if(edge) col=((x+y)&3)===0?'#fff8e6':'#ffe3b0';
+      else if(body(x,y)){
+        var cy=(y-9)/4.4;
+        var xb=x+Math.round((y-9)*0.15);
+        var white=(xb===16||xb===17||xb===21||xb===22||xb===26);
+        var border=(xb===15||xb===18||xb===20||xb===23||xb===25||xb===27);
+        if(white) col='#f7f3e6';
+        else if(border) col='#2a1a12';
+        else{
+          col=cy<-0.3?'#ff7a1f':(cy>0.42?'#ffb25c':'#ff8c2a');
+          if((x+y*2)%5===0&&Math.abs(cy)<0.6) col='#ff9d3c';
+        }
+      } else if(tail(x,y)) col=((x+y)%3===0)?'#e06a1c':'#ff8f33';
+      else col=((x+y)&1)===0?'#d95f18':'#ff8426';
+      P(x,y,col);
+    }
+    P(24,7,'#f8fbff'); P(25,7,'#f8fbff'); P(24,8,'#f8fbff'); P(25,8,'#0a0c14');
+  } else {
+    /* 河豚：圆形黄褐身体 + 小刺 + 浅色腹部 + 大眼小嘴 */
+    body=function(px,py){ var dx=(px-19.5)/5.8, dy=(py-9)/5.4; return dx*dx+dy*dy<=1; };
+    tail=function(px,py){ return inTri(px,py,12,9,9,6.2,9,11.8); };
+    fin=function(px,py){ return inTri(px,py,15,5,18,2.2,21,5.5)||inTri(px,py,15,13,18,16,21,12.6); };
+    mask=function(px,py){ return body(px,py)||tail(px,py)||fin(px,py); };
+    for(y=1;y<H-2;y++) for(x=3;x<W-2;x++){
+      if(!mask(x,y)) continue;
+      edge=!mask(x-1,y)||!mask(x+1,y)||!mask(x,y-1)||!mask(x,y+1);
+      if(edge) col=((x+y)&3)===0?'#fff6d8':'#e8d29a';
+      else if(body(x,y)){
+        var py2=(y-9)/5.4;
+        if(py2<-0.18) col=((x+y*2)%5===0)?'#7d6636':'#c7a55a';
+        else if(py2>0.36) col=((x+y)%4===0)?'#dfcda2':'#ecdcb2';
+        else col=((x+y*2)%6===0)?'#8a7038':'#b5944e';
+      } else if(tail(x,y)) col=((x+y)&1)===0?'#a97a34':'#d3a052';
+      else col=((x+y)&1)===0?'#c99546':'#b98a40';
+      P(x,y,col);
+    }
+    var spikes=[[13,3],[22,3],[14,15],[23,15],[12,6],[26,6]];
+    for(var s=0;s<spikes.length;s++) P(spikes[s][0],spikes[s][1],'#f8efd6');
+    P(22,7,'#f8fbff'); P(23,7,'#f8fbff'); P(22,8,'#f8fbff'); P(23,8,'#0a0c14');
+    P(23,11,'#4a3a20'); P(24,11,'#2c2213');
   }
 }
 function bindSeg(id,key){
@@ -991,15 +1207,20 @@ function updateStateUI(){
     $('v_'+key).textContent=fmt(key,s[key]);
     fillRange(el);
   }
+  // 鱼的数量滑块最大值跟随鱼群总数上限
+  var fcEl=document.querySelector('input[type=range][data-key="fishCount"]');
+  if(fcEl&&s.fishLimit){ fcEl.max=s.fishLimit; fillRange(fcEl); }
   // 开关
   var sw=['autoCarousel','waterMonitor','autoCull','autoBreed','tiltInvert'];
   for(var j=0;j<sw.length;j++){ $(sw[j]).checked=!!s[sw[j]]; }
-  // 鱼种多选（位掩码）
+  // 鱼种选择：普通鱼位掩码 + 彩蛋鱼总开关（bit2）
   var spEls=document.querySelectorAll('#spList input[data-sp]');
   for(var si=0;si<spEls.length;si++){
     var bit=parseInt(spEls[si].getAttribute('data-sp'),10);
     spEls[si].checked=(s.speciesMask&(1<<bit))!==0;
   }
+  var beEl=$('bonusEnable');
+  if(beEl) beEl.checked=(s.speciesMask&4)!==0;
   markSeg('segScene',s.scene);
   markSeg('segRot',s.rotation);
   markSeg('segFw',s.fireworkStyle);
@@ -1059,7 +1280,7 @@ function refresh(){
     pill('pillConn','连接断开','bad');
   });
 }
-bindSliders(); bindSwitches(); bindSpecies(); bindPicEditor();
+bindSliders(); bindSwitches(); bindSpecies(); drawSpeciesIcons(); bindPicEditor();
 bindSeg('segScene','scene'); bindSeg('segRot','rotation'); bindSeg('segFw','fireworkStyle');
 bindSeg('segTiltAxis','tiltAxis');
 refresh();

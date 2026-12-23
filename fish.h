@@ -9,14 +9,16 @@
 enum FishSpecies : uint8_t {
   FISH_NEON = 0,        // 普通霓虹鱼（原有：椭圆鱼身 + 分叉尾，色相随机且不落在天使鱼区间）
   FISH_ANGEL = 1,       // 天使鱼（原有：高身长鳍，绑定橙色系色相）
-  FISH_STURGEON = 2,    // 中华鲟（固定灰橄榄配色，全场最多 1 条）
-  FISH_CLOWN = 3,       // 小丑鱼（固定橙底白环纹配色）
-  FISH_PUFFER = 4,      // 河豚（固定黄褐圆身带刺配色）
+  FISH_STURGEON = 2,    // 中华鲟（彩蛋鱼，固定灰橄榄配色）
+  FISH_CLOWN = 3,       // 小丑鱼（彩蛋鱼，固定橙底白环纹配色）
+  FISH_PUFFER = 4,      // 河豚（彩蛋鱼，固定黄褐圆身带刺配色）
   FISH_SPECIES_COUNT = 5
 };
 
-#define FISH_SPECIES_MASK_ALL 0x1Fu   // 全部鱼种位掩码
-#define MAX_STURGEON 1                // 中华鲟全场数量上限
+#define FISH_SPECIES_MASK_ALL 0x1Fu   // 全部鱼种位掩码（历史兼容用）
+#define FISH_MASK_NORMAL 0x03u        // 普通鱼开关：bit0 霓虹鱼 / bit1 天使鱼
+#define FISH_MASK_BONUS  0x04u        // 彩蛋鱼总开关：bit2
+#define MAX_BONUS_FISH 1              // 彩蛋鱼（中华鲟 / 小丑鱼 / 河豚）全场最多 1 条
 
 // 网页「鱼群盘点」使用的简要信息
 struct FishBrief {
@@ -46,8 +48,11 @@ void fishWaterChange();
 // 重置鱼群：按设置中的鱼的数量重建鱼群、清空鱼食/鱼卵、水质恢复 100%
 void fishReset();
 
-// 调整鱼群数量到 target（增减鱼，受 MAX_FISH 上限约束）
+// 调整鱼群数量到 target（增减鱼，受鱼群总数上限 settings.fishLimit 约束）
 void fishAdjustCount(uint8_t target);
+
+// 鱼群总数上限调小时，移除超出上限的鱼和鱼卵
+void fishTrimToLimit();
 
 // 立即产卵，返回是否成功（需要至少 1 条成年鱼且鱼群/鱼卵未满）
 bool fishBreedNow();

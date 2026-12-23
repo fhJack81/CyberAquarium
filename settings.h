@@ -5,7 +5,7 @@
 #include <Arduino.h>
 
 // 鱼群上限：ESP32-C3 无 PSRAM，RAM 与帧率都有限，硬性限制最多 12 条鱼
-#define MAX_FISH 8
+#define MAX_FISH 12
 
 struct Settings {
   uint8_t scene;           // 当前场景：0 鱼缸 / 1 烟花 / 2 图片
@@ -17,8 +17,9 @@ struct Settings {
   bool waterMonitor;       // 水质监测开关（开启后水质约 4 天耗尽）
   bool autoCull;           // 自动淘汰开关（默认关闭）
   uint8_t predationProb;   // 捕食（抢食）概率 0~100 %
-  uint8_t fishCount;       // 鱼的数量（初始条数）3~6
-  uint8_t speciesMask;     // 允许出现的鱼种位掩码（bit0 霓虹鱼 / bit1 天使鱼 / bit2 中华鲟 / bit3 小丑鱼 / bit4 河豚）
+  uint8_t fishCount;       // 鱼的数量（3~鱼群总数上限，默认 8）
+  uint8_t fishLimit;       // 鱼群总数上限 6~MAX_FISH（含鱼卵占位，默认 8）
+  uint8_t speciesMask;     // 鱼种开关：bit0 霓虹鱼 / bit1 天使鱼 / bit2 彩蛋鱼总开关
   bool autoBreed;          // 自动繁殖开关
   uint16_t hatchTime;      // 鱼卵孵化时间 20~300 秒
   uint8_t brightness;      // 背光亮度 10~100 %
@@ -27,6 +28,7 @@ struct Settings {
   int8_t offsetY;          // 画面位置微调 Y -30~30
   uint8_t swimSpeed;       // 游动速度 1~10
   uint8_t fireworkStyle;   // 烟花花式：0 随机 / 1 常规 / 2 心形 / 3 笑脸
+  uint8_t fireworkFreq;    // 烟花自动发射频率 1~4（越大越快，默认 2）
   uint8_t tiltAxis;        // 水面左右轴：0 传感器 X 轴 / 1 传感器 Y 轴（前后倾斜不影响水面）
   bool tiltInvert;         // 水面倾斜方向反转
 };

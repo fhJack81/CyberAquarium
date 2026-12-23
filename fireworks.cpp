@@ -56,6 +56,25 @@ static inline float frand(float lo, float hi) {
 }
 
 /**
+ * 根据烟花频率档位（1~5，越大越快）计算自动发射间隔下限（秒）
+ * 默认 2 档对应原有的 0.70~1.90 秒一发
+ */
+static float fireworkGapMin() {
+  float v = 0.70f + (float)(2 - (int)settings.fireworkFreq) * 0.20f;
+  if (v < 0.18f) v = 0.18f;
+  return v;
+}
+
+/**
+ * 根据烟花频率档位（1~5，越大越快）计算自动发射间隔上限（秒）
+ */
+static float fireworkGapMax() {
+  float v = 1.90f + (float)(2 - (int)settings.fireworkFreq) * 0.40f;
+  if (v < 0.50f) v = 0.50f;
+  return v;
+}
+
+/**
  * 取模归一化色相到 0~359
  */
 static inline uint16_t normHue(int h) {
@@ -89,6 +108,64 @@ static Rocket* allocRocket() {
     }
   }
   return nullptr;
+}
+
+/**
+ * 统计当前空闲的粒子槽位数量
+ */
+static int freeParticleSlots() {
+  int n = 0;
+  for (int i = 0; i < MAX_PARTICLES; i++) {
+    if (!s_parts[i].active) n++;
+  }
+  return n;
+}
+
+/**
+ * 花式爆裂需要占用的粒子数量（需与各 burst 函数一一对应）
+ */
+static uint8_t burstParticleNeed(uint8_t style, bool big) {
+  if (style == 2) return 84;  // 心形
+  if (style == 3) return 60;  // 笑脸：圆脸 40 + 眼 6 + 嘴 14
+  return big ? 92 : 72;       // 常规大烟花 / 常规烟花
+}
+
+/**
+ * 某枚火箭爆裂需要占用的粒子数量
+ */
+static uint8_t rocketBurstParticles(const Rocket& r) {
+  return burstParticleNeed(r.style, r.big);
+}
+
+/**
+ * 统计所有已升空火箭爆裂所需的预留粒子总数
+ */
+static int reservedParticleSlots() {
+  int n = 0;
+  for (int i = 0; i < MAX_ROCKETS; i++) {
+    if (s_rockets[i].active) n += (int)rocketBurstParticles(s_rockets[i]);
+  }
+  return n;
+}
+
+/**
+ * 回收剩余寿命最短的旧粒子，腾出至少 need 个空闲槽位（手动发射时使用）
+ */
+static void ensureFreeParticles(int need) {
+  int freeN = freeParticleSlots();
+  while (freeN < need) {
+    int victim = -1;
+    float minLife = 1e9f;
+    for (int i = 0; i < MAX_PARTICLES; i++) {
+      if (s_parts[i].active && s_parts[i].life < minLife) {
+        minLife = s_parts[i].life;
+        victim = i;
+      }
+    }
+    if (victim < 0) break;
+    s_parts[victim].active = false;
+    freeN++;
+  }
 }
 
 /**
@@ -127,7 +204,8 @@ static void burstClassic(float cx, float cy, uint16_t baseHue) {
     p->y = p->py = cy;
     p->vx = cosf(ang) * spd;
     p->vy = sinf(ang) * spd;
-    p->gravity = 26.0f;
+    // 保持初速与阻力不变（炸开范围基本不变），加大重力让炸开一段时间后下坠更明显
+    p->gravity = 75.0f;
     p->drag = 1.6f;
     p->life = p->maxLife = frand(1.2f, 2.1f);
     uint16_t h = (i & 1) ? hue2 : baseHue;
@@ -151,8 +229,8 @@ static void burstClassicBig(float cx, float cy, uint16_t baseHue) {
     p->y = p->py = cy;
     p->vx = cosf(ang) * spd;
     p->vy = sinf(ang) * spd;
-    // 外圈：小重力 + 小阻力 + 长寿命，形成大范围缓慢下落
-    p->gravity = outer ? 13.0f : 18.0f;
+    // 保持初速与阻力不变（大范围爆炸半径基本不变）；加大重力让炸开后持续下坠更明显
+    p->gravity = outer ? 40.0f : 62.0f;
     p->drag = outer ? 1.05f : 1.25f;
     p->life = p->maxLife = outer ? frand(2.6f, 3.8f) : frand(1.6f, 2.4f);
     uint16_t h;
@@ -263,8 +341,9 @@ static void explodeRocket(Rocket& r) {
     burstSmiley(r.x, r.y, 48);
   } else if (r.big) {
     burstClassicBig(r.x, r.y, r.hue);
-    // 大烟花粒子多、持续久，下一发稍晚一点再发射，避免粒子槽位被占满
-    if (s_nextLaunchIn < 1.4f) s_nextLaunchIn = frand(1.4f, 2.2f);
+    // 大烟花粒子多、持续久，按当前频率档位适当拉开下一发间隔，避免粒子槽位被占满
+    float hiGap = fireworkGapMax();
+    if (s_nextLaunchIn < hiGap * 0.70f) s_nextLaunchIn = frand(hiGap * 0.75f, hiGap * 1.15f);
   } else {
     burstClassic(r.x, r.y, r.hue);
   }
@@ -274,10 +353,8 @@ static void explodeRocket(Rocket& r) {
  * 发射一枚烟花弹（升空）
  * manual=true 为网页「立即发射」触发
  */
-void fireworksLaunch(bool manual) {
-  Rocket* r = allocRocket();
-  if (r == nullptr) return;
-  // 0 随机（常规 / 心形 / 笑脸）/ 1 常规 / 2 心形 / 3 笑脸；其他非法值按随机处理
+bool fireworksLaunch(bool manual) {
+  // 先确定花式与本次爆裂所需粒子数，保证粒子池能容纳完整形状（不再空中等待）
   uint8_t style = settings.fireworkStyle;
   if (style < 1 || style > 3) {
     int roll = random(0, 100);
@@ -287,6 +364,12 @@ void fireworksLaunch(bool manual) {
   }
   // 常规烟花中约四成升级为大烟花（爆炸范围大、下落持续更久）
   bool big = (style == 1) && (random(0, 100) < 38);
+  int need = (int)burstParticleNeed(style, big);
+  int required = reservedParticleSlots() + need + 8;  // 额外 8 个留给尾焰
+  if (manual) ensureFreeParticles(required);          // 手动发射时回收旧粒子腾位置
+  if (freeParticleSlots() < required) return false;
+  Rocket* r = allocRocket();
+  if (r == nullptr) return false;
   r->active = true;
   r->x = frand(48, SCREEN_W - 48);
   r->y = (float)(SCREEN_H + 2);
@@ -301,7 +384,8 @@ void fireworksLaunch(bool manual) {
   r->big = big;
   r->hue = (uint16_t)random(0, 360);
   r->trailTimer = 0.0f;
-  if (manual) s_nextLaunchIn = frand(0.9f, 1.8f);
+  if (manual) s_nextLaunchIn = frand(fireworkGapMin(), fireworkGapMax());
+  return true;
 }
 
 // ================= 更新与渲染 =================
@@ -317,8 +401,12 @@ void fireworksUpdate(float dt) {
   // 自动发射节奏
   s_nextLaunchIn -= dt;
   if (s_nextLaunchIn <= 0.0f) {
-    fireworksLaunch(false);
-    s_nextLaunchIn = frand(0.7f, 1.9f);
+    if (fireworksLaunch(false)) {
+      s_nextLaunchIn = frand(fireworkGapMin(), fireworkGapMax());
+    } else {
+      // 当前粒子/火箭槽位不足以完整容纳一朵新烟花：稍后重试，而不是让烟花在空中等待
+      s_nextLaunchIn = 0.15f;
+    }
   }
 
   // ---- 烟花弹升空 ----
@@ -329,26 +417,32 @@ void fireworksUpdate(float dt) {
     r.y += r.vy * dt;
     // 空气阻力让上升逐渐减速
     r.vy += 42.0f * dt;
-    // 尾焰粒子
+
+    // 到达爆点或速度衰减到接近 0 时立即爆裂（发射时已预留粒子槽位）
+    bool atBurst = (r.y <= r.targetY || r.vy > -25.0f);
+    if (atBurst) {
+      explodeRocket(r);
+      r.active = false;
+      continue;
+    }
+
+    // 尾焰粒子：只在所有在飞火箭的爆裂预留槽位之外分配，防止抢占导致形状残缺
     r.trailTimer -= dt;
     if (r.trailTimer <= 0.0f) {
       r.trailTimer = 0.018f;
-      Particle* p = allocParticle();
-      if (p != nullptr) {
-        p->x = p->px = r.x + frand(-1.0f, 1.0f);
-        p->y = p->py = r.y + frand(0.0f, 3.0f);
-        p->vx = frand(-10, 10);
-        p->vy = frand(8, 26);
-        p->gravity = 12.0f;
-        p->drag = 2.0f;
-        p->life = p->maxLife = frand(0.22f, 0.40f);
-        p->color = (random(0, 2) == 0) ? RGB565(255, 196, 110) : RGB565(255, 130, 70);
+      if (freeParticleSlots() > reservedParticleSlots() + 8) {
+        Particle* p = allocParticle();
+        if (p != nullptr) {
+          p->x = p->px = r.x + frand(-1.0f, 1.0f);
+          p->y = p->py = r.y + frand(0.0f, 3.0f);
+          p->vx = frand(-10, 10);
+          p->vy = frand(8, 26);
+          p->gravity = 12.0f;
+          p->drag = 2.0f;
+          p->life = p->maxLife = frand(0.22f, 0.40f);
+          p->color = (random(0, 2) == 0) ? RGB565(255, 196, 110) : RGB565(255, 130, 70);
+        }
       }
-    }
-    // 到达爆点或速度衰减到接近 0 时爆裂
-    if (r.y <= r.targetY || r.vy > -25.0f) {
-      explodeRocket(r);
-      r.active = false;
     }
   }
 
