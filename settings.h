@@ -5,7 +5,7 @@
 #include <Arduino.h>
 
 // 鱼群上限：ESP32-C3 无 PSRAM，RAM 与帧率都有限，硬性限制最多 12 条鱼
-#define MAX_FISH 12
+#define MAX_FISH 8
 
 struct Settings {
   uint8_t scene;           // 当前场景：0 鱼缸 / 1 烟花 / 2 图片
@@ -18,6 +18,7 @@ struct Settings {
   bool autoCull;           // 自动淘汰开关（默认关闭）
   uint8_t predationProb;   // 捕食（抢食）概率 0~100 %
   uint8_t fishCount;       // 鱼的数量（初始条数）3~6
+  uint8_t speciesMask;     // 允许出现的鱼种位掩码（bit0 霓虹鱼 / bit1 天使鱼 / bit2 中华鲟 / bit3 小丑鱼 / bit4 河豚）
   bool autoBreed;          // 自动繁殖开关
   uint16_t hatchTime;      // 鱼卵孵化时间 20~300 秒
   uint8_t brightness;      // 背光亮度 10~100 %

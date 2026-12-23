@@ -101,7 +101,16 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .fish .tag{font-size:12px;font-weight:500;line-height:1.4;padding:4px 10px;border-radius:999px;
   background:#eff6ff;color:var(--blue);flex:none}
 .fish .tag.eat{background:#fffbeb;color:#b45309;box-shadow:inset 0 0 0 1px #fcd34d}
+.fish .tag.sp{background:#f1f5f9;color:var(--text2)}
 .hint{font-size:12px;color:var(--slate);margin-top:12px;line-height:1.65}
+.sp-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sp-item{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--border2);border-radius:var(--r-btn);
+  background:#fff;cursor:pointer;transition:border-color .15s ease-out,background .15s ease-out}
+.sp-item:hover{border-color:#94a3b8;background:var(--bg)}
+.sp-item input{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--blue);cursor:pointer}
+.sp-item b{display:block;font-size:13px;font-weight:600;color:var(--text);line-height:1.45}
+.sp-item span{display:block;font-size:12px;color:var(--slate);line-height:1.45}
+@media(max-width:600px){.sp-list{grid-template-columns:1fr}}
 .pic-editor{margin-top:12px}
 .pic-editor canvas{display:block;width:100%;max-width:360px;height:auto;margin:0 auto;border:1px solid var(--border2);
   border-radius:var(--r-btn);background:#000;touch-action:none;cursor:grab;box-shadow:var(--sh1)}
@@ -199,8 +208,20 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
   <section class="card">
     <h2>捕食</h2>
     <div class="row"><label>捕食概率（抢食积极程度）</label><input type="range" data-key="predationProb" min="0" max="100" step="5"><span class="val" id="v_predationProb">65%</span></div>
-    <div class="row"><label>鱼的数量（初始 3~6 条）</label><input type="range" data-key="fishCount" min="3" max="6" step="1"><span class="val" id="v_fishCount">4</span></div>
-    <div class="hint">ESP32-C3 无扩展内存，鱼群硬性上限 12 条（含鱼卵占位），调整鱼的数量会立即增减鱼群。</div>
+    <div class="row"><label>鱼的数量（初始 3~6 条）</label><input type="range" data-key="fishCount" min="3" max="6" step="1"><span class="val" id="v_fishCount">8</span></div>
+    <div class="hint">ESP32-C3 无扩展内存，鱼群硬性上限 8 条（含鱼卵占位），调整鱼的数量会立即增减鱼群。</div>
+  </section>
+
+  <section class="card">
+    <h2>鱼种选择</h2>
+    <div class="sp-list" id="spList">
+      <label class="sp-item"><input type="checkbox" data-sp="0"><div><b>霓虹鱼</b><span>椭圆鱼身、分叉尾，紫/粉/蓝青等随机配色</span></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="1"><div><b>天使鱼</b><span>高身长鳍，橙色系配色（色相绑定造型）</span></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="2"><div><b>中华鲟</b><span>长吻、骨板、歪尾，灰橄榄配色；全场最多 1 条</span></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="3"><div><b>小丑鱼</b><span>橙底三条白环纹，圆润身形，固定配色</span></div></label>
+      <label class="sp-item"><input type="checkbox" data-sp="4"><div><b>河豚</b><span>黄褐圆身带小刺、浅色腹部，固定配色</span></div></label>
+    </div>
+    <div class="hint">勾选可出现的鱼种（可多选，至少保留 1 种）。修改只影响之后新增或出生的鱼，缸内现有鱼不变；繁殖出的幼鱼继承亲鱼种类（双亲不同时随机继承其中一种）。中华鲟全场最多同时存在 1 条：已勾选但缸内已有中华鲟（或鱼卵）时，不会再生成第二条。</div>
   </section>
 
   <section class="card">
@@ -686,6 +707,24 @@ function bindSwitches(){
     })(ids[i]);
   }
 }
+/* 鱼种多选：把勾选状态合并为位掩码提交，至少保留一种 */
+function bindSpecies(){
+  var els=document.querySelectorAll('#spList input[data-sp]');
+  for(var i=0;i<els.length;i++){
+    (function(el){
+      el.addEventListener('change',function(){
+        var mask=0, all=document.querySelectorAll('#spList input[data-sp]');
+        for(var k=0;k<all.length;k++){
+          if(all[k].checked) mask|=(1<<parseInt(all[k].getAttribute('data-sp'),10));
+        }
+        if(mask===0){ el.checked=true; toast('至少保留 1 种鱼'); return; }
+        if(st) st.settings.speciesMask=mask;
+        markDirty('speciesMask',mask);
+        queueSet('speciesMask',mask);
+      });
+    })(els[i]);
+  }
+}
 function bindSeg(id,key){
   var btns=$(id).querySelectorAll('button');
   for(var i=0;i<btns.length;i++){
@@ -955,6 +994,12 @@ function updateStateUI(){
   // 开关
   var sw=['autoCarousel','waterMonitor','autoCull','autoBreed','tiltInvert'];
   for(var j=0;j<sw.length;j++){ $(sw[j]).checked=!!s[sw[j]]; }
+  // 鱼种多选（位掩码）
+  var spEls=document.querySelectorAll('#spList input[data-sp]');
+  for(var si=0;si<spEls.length;si++){
+    var bit=parseInt(spEls[si].getAttribute('data-sp'),10);
+    spEls[si].checked=(s.speciesMask&(1<<bit))!==0;
+  }
   markSeg('segScene',s.scene);
   markSeg('segRot',s.rotation);
   markSeg('segFw',s.fireworkStyle);
@@ -989,9 +1034,12 @@ function updateStateUI(){
   }else{
     var html='';
     var stageName=['幼鱼','成长','成年'];
+    var speciesName=['霓虹鱼','天使鱼','中华鲟','小丑鱼','河豚'];
     for(var k=0;k<fish.length;k++){
       var f=fish[k];
-      html+='<div class="fish"><b>#'+f.id+'</b><span class="tag">'+stageName[f.stage]+'</span>'+
+      html+='<div class="fish"><b>#'+f.id+'</b>'+
+        '<span class="tag sp">'+(speciesName[f.species]||'未知')+'</span>'+
+        '<span class="tag">'+stageName[f.stage]+'</span>'+
         '<div class="grow">体长 '+f.len+' px · 饱食度 '+f.fullness+'%'+
         '<div class="mini"><i style="width:'+f.fullness+'%"></i></div></div>'+
         '<span class="tag'+(f.state===1?' eat':'')+'">'+(f.state===1?'抢食中':'游动')+'</span></div>';
@@ -1011,7 +1059,7 @@ function refresh(){
     pill('pillConn','连接断开','bad');
   });
 }
-bindSliders(); bindSwitches(); bindPicEditor();
+bindSliders(); bindSwitches(); bindSpecies(); bindPicEditor();
 bindSeg('segScene','scene'); bindSeg('segRot','rotation'); bindSeg('segFw','fireworkStyle');
 bindSeg('segTiltAxis','tiltAxis');
 refresh();

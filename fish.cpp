@@ -30,7 +30,8 @@ struct Fish {
   float scaleX;        // 转身横向压缩系数：+1 右侧 / 0 正对或背对 / -1 左侧
   float pitch;         // 俯仰角（弧度）：上下游动时鱼头抬头或低头
   float homeY;         // 固定的垂直活动带中心，错开鱼群分布
-  uint16_t hue;        // 主色相
+  uint8_t species;     // 鱼种（FishSpecies）
+  uint16_t hue;        // 主色相（原有两种鱼用于配色/造型，固定配色鱼种不使用）
   float fullness;      // 饱食度 0~100
   float phase;         // 尾巴摆动相位
   float targetX, targetY; // 随机游动目标
@@ -56,6 +57,7 @@ struct Egg {
   float x, y;
   float remain;  // 剩余孵化秒数
   float total;   // 总孵化时间（用于显示进度）
+  uint8_t species; // 孵化后的鱼种（继承亲鱼）
 };
 static Egg s_eggs[MAX_EGGS];
 
@@ -109,15 +111,70 @@ static void initBubble(Bubble& b, bool anywhere) {
 }
 
 /**
- * 在指定位置生成一条鱼（找一个空闲槽位）
+ * 统计当前中华鲟数量（含鱼卵，用于全场唯一限制）
  */
-static bool spawnFishAt(float x, float y, float size) {
+static uint8_t sturgeonTotal() {
+  uint8_t n = 0;
+  for (int i = 0; i < MAX_FISH; i++) {
+    if (s_fish[i].active && s_fish[i].species == FISH_STURGEON) n++;
+  }
+  for (int i = 0; i < MAX_EGGS; i++) {
+    if (s_eggs[i].active && s_eggs[i].species == FISH_STURGEON) n++;
+  }
+  return n;
+}
+
+/**
+ * 从已勾选的鱼种中随机挑选一个可出生的鱼种；
+ * 已存在中华鲟时跳过中华鲟，返回 -1 表示当前没有可出生的鱼种
+ */
+static int pickSpawnSpecies() {
+  uint8_t mask = settings.speciesMask & FISH_SPECIES_MASK_ALL;
+  if (sturgeonTotal() >= MAX_STURGEON) {
+    mask &= (uint8_t)~(1u << FISH_STURGEON);
+  }
+  int cand[FISH_SPECIES_COUNT];
+  int n = 0;
+  for (int s = 0; s < FISH_SPECIES_COUNT; s++) {
+    if (mask & (1u << s)) cand[n++] = s;
+  }
+  if (n == 0) return -1;
+  return cand[random(0, n)];
+}
+
+/**
+ * 按鱼种生成色相：
+ * 原有两种鱼保持色相绑定造型（霓虹鱼取非橙色系，天使鱼取橙色系）；
+ * 固定配色鱼种不使用色相，返回 0
+ */
+static uint16_t pickHueForSpecies(uint8_t species) {
+  if (species == FISH_NEON) {
+    static const uint16_t bases[5] = {280, 330, 195, 305, 175};
+    return normHue((int)bases[random(0, 5)] + (int)random(-12, 13));
+  }
+  if (species == FISH_ANGEL) {
+    static const uint16_t bases[3] = {38, 48, 25};
+    int h = (int)bases[random(0, 3)] + (int)random(-12, 13);
+    if (h < 18) h = 18;
+    if (h > 62) h = 62;
+    return normHue(h);
+  }
+  return 0;
+}
+
+/**
+ * 在指定位置生成一条指定鱼种的鱼（找一个空闲槽位）；
+ * 中华鲟受全场最多 1 条限制，已有中华鲟（含鱼卵）时返回 false
+ */
+static bool spawnFishAt(float x, float y, float size, uint8_t species) {
+  if (species == FISH_STURGEON && sturgeonTotal() >= MAX_STURGEON) return false;
   for (int i = 0; i < MAX_FISH; i++) {
     Fish& f = s_fish[i];
     if (f.active) continue;
     memset(&f, 0, sizeof(f));
     f.active = true;
     f.id = s_nextId++;
+    f.species = species;
     f.x = x;
     f.y = y;
     f.vx = frand(-12, 12);
@@ -129,7 +186,7 @@ static bool spawnFishAt(float x, float y, float size) {
     f.scaleX = (float)d0;
     f.pitch = 0.0f;
     f.homeY = 36.0f + (float)((i * 53) % 142);  // 每条鱼固定在不同高度带活动
-    f.hue = normHue((int)kFishHues[i % 8] + (int)random(-12, 13));
+    f.hue = pickHueForSpecies(species);
     f.fullness = frand(55, 85);
     f.phase = frand(0, 6.28f);
     f.targetX = frand(30, SCREEN_W - 30);
@@ -220,11 +277,13 @@ void fishInit() {
   initSinLut();
   buildPlants();
   for (int i = 0; i < settings.fishCount; i++) {
+    int sp = pickSpawnSpecies();
+    if (sp < 0) break;
     float x = frand(34, SCREEN_W - 34);
     float y = frand(46, 176);
     // 初始鱼有大有小，更有层次感（整体尺寸随体型上限同步减半）
     float sz = frand(12.0f, 19.0f);
-    spawnFishAt(x, y, sz);
+    spawnFishAt(x, y, sz, (uint8_t)sp);
   }
 }
 
@@ -253,7 +312,9 @@ void fishAdjustCount(uint8_t target) {
     pop--;
   }
   while (pop < target) {
-    if (!spawnFishAt(frand(34, SCREEN_W - 34), frand(46, 176), frand(10.0f, 15.0f))) break;
+    int sp = pickSpawnSpecies();
+    if (sp < 0) break;
+    if (!spawnFishAt(frand(34, SCREEN_W - 34), frand(46, 176), frand(10.0f, 15.0f), (uint8_t)sp)) break;
     pop++;
   }
 }
@@ -301,16 +362,20 @@ static bool layEgg() {
   }
   if (egg == nullptr) return false;
 
-  // 从成年鱼里随机挑一条作为产卵位置参考
+  // 从成年鱼里随机挑一条作为产卵位置参考与鱼种继承来源；
+  // 中华鲟全场最多 1 条，自身已存在，因此不能作为产卵亲鱼
   int matureIdx[MAX_FISH];
   int matureN = 0;
   for (int i = 0; i < MAX_FISH; i++) {
-    if (s_fish[i].active && fishIsMature(s_fish[i])) matureIdx[matureN++] = i;
+    if (s_fish[i].active && fishIsMature(s_fish[i]) && s_fish[i].species != FISH_STURGEON) {
+      matureIdx[matureN++] = i;
+    }
   }
   if (matureN == 0) return false;
   const Fish& parent = s_fish[matureIdx[random(0, matureN)]];
 
   egg->active = true;
+  egg->species = parent.species;
   egg->x = parent.x + frand(-22, 22);
   egg->y = parent.y + frand(-12, 12);
   if (egg->x < 16) egg->x = 16;
@@ -475,9 +540,9 @@ void fishUpdate(float dt) {
     e.remain -= dt;
     if (e.remain <= 0.0f) {
       e.active = false;
-      // 鱼群满员时鱼卵自然失效（受 MAX_FISH 上限约束）
+      // 鱼群满员或鱼种受限（如中华鲟已存在）时鱼卵自然失效
       if (fishCount() < MAX_FISH) {
-        spawnFishAt(e.x, e.y, FISH_MIN_LEN);
+        spawnFishAt(e.x, e.y, FISH_MIN_LEN, e.species);
       }
     }
   }
@@ -681,6 +746,7 @@ uint8_t fishGetBriefs(FishBrief* out, uint8_t maxN) {
     if (!f.active) continue;
     FishBrief& b = out[n++];
     b.id = f.id;
+    b.species = f.species;
     float ratio = f.size / maxLen;
     if (ratio < 0.5f) b.stage = 0;
     else if (ratio < 0.68f) b.stage = 1;
@@ -1113,6 +1179,8 @@ static void drawWaterSurface() {
 // 鱼身区域网格缓存（96x96 足够覆盖最大体型），每帧每条鱼只算一次区域，避免四邻域重复计算
 #define FISH_GRID_W 96
 static int8_t s_fishGrid[FISH_GRID_W * FISH_GRID_W];
+static int8_t s_colTop[FISH_GRID_W];  // 每列鱼身区域最上/最下格（供骨板、分色定位）
+static int8_t s_colBot[FISH_GRID_W];
 
 /**
  * 转身正视图/后视图：横向压缩到接近 0 时，用正对/背对镜头的鱼身保持厚度感
@@ -1222,11 +1290,540 @@ static void drawFishTurnView(float cx, float cy, float A, float B,
 }
 
 /**
+ * 判断点 (px, py) 是否落在三角形内（用于新鱼种的尾鳍/鳍片区域判定）
+ */
+static inline bool inTri(float px, float py,
+                         float ax, float ay, float bx, float by, float cx, float cy) {
+  float d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+  float d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+  float d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+  bool hasNeg = (d1 < 0.0f) || (d2 < 0.0f) || (d3 < 0.0f);
+  bool hasPos = (d1 > 0.0f) || (d2 > 0.0f) || (d3 > 0.0f);
+  return !(hasNeg && hasPos);
+}
+
+/**
+ * 绘制中华鲟（固定灰橄榄配色）：长楔形吻、背部/体侧/腹部浅色骨板、
+ * 上叶细长的歪尾、大胸鳍与靠近尾部的小背鳍，吻下两条短须
+ * 区域网格与其他鱼一致：1 鱼身/吻部，2 尾鳍，3 鳍/须
+ */
+static void drawSturgeon(const Fish& f) {
+  const int BLK = 2;
+  float sx = f.scaleX;
+  int dir = (sx >= 0.0f) ? 1 : -1;
+  float widthScale = fabsf(sx);
+  if (widthScale < 0.12f) widthScale = 0.12f;
+  float cx = f.x;
+  float cy = f.y + sinf(f.phase) * 0.7f;
+  float cosP = cosf(f.pitch), sinP = sinf(f.pitch);
+
+  float A = f.size / (2.0f * BLK);
+  if (A < 4.0f) A = 4.0f;
+  float B = A * 0.28f;
+  if (B < 2.0f) B = 2.0f;
+
+  // 固定配色（正常 RGB565，写入前统一转字节序）
+  static const uint16_t rawOutMain = SWAP565(RGB565(185, 189, 156));
+  static const uint16_t rawOutLight = SWAP565(RGB565(242, 238, 212));
+  static const uint16_t rawBodyTop = SWAP565(RGB565(100, 104, 69));
+  static const uint16_t rawBodyMid = SWAP565(RGB565(63, 75, 59));
+  static const uint16_t rawBodyBelly = SWAP565(RGB565(139, 143, 118));
+  static const uint16_t rawBodyBand = SWAP565(RGB565(88, 98, 74));
+  static const uint16_t rawScuteD = SWAP565(RGB565(239, 233, 207));
+  static const uint16_t rawScuteL = SWAP565(RGB565(214, 214, 184));
+  static const uint16_t rawScuteV = SWAP565(RGB565(154, 163, 131));
+  static const uint16_t rawTailA = SWAP565(RGB565(58, 69, 54));
+  static const uint16_t rawTailB = SWAP565(RGB565(42, 53, 41));
+  static const uint16_t rawFinA = SWAP565(RGB565(54, 66, 49));
+  static const uint16_t rawFinB = SWAP565(RGB565(40, 51, 39));
+  static const uint16_t rawWhite = SWAP565(RGB565(248, 251, 255));
+  static const uint16_t rawPupil = SWAP565(RGB565(10, 12, 20));
+
+  // 转身到接近正对/背对镜头时复用通用正视图，避免鱼身变成一条细线
+  if (widthScale < 0.35f) {
+    uint16_t mainC = RGB565(100, 104, 69);
+    uint16_t lightC = RGB565(220, 218, 190);
+    uint16_t stripeC = RGB565(139, 143, 118);
+    drawFishTurnView(cx, cy, A, B, mainC, lightC, stripeC, f.wantDir < 0);
+    return;
+  }
+
+  auto place = [&](int bx, int by, int& px, int& py) {
+    float lx = (float)bx * BLK * widthScale;
+    float ly = (float)by * BLK;
+    px = iround(cx + lx * cosP - ly * sinP) & ~1;
+    py = iround(cy + lx * sinP + ly * cosP) & ~1;
+  };
+
+  int range = (int)ceilf(A * 1.62f) + 2;
+  if (range > 44) range = 44;
+  int off = range + 1;
+  int gsize = 2 * range + 3;
+  for (int gy = 0; gy < gsize; gy++) {
+    memset(&s_fishGrid[gy * FISH_GRID_W], 0, (size_t)gsize);
+  }
+
+  // 区域网格：鱼身椭圆 + 长楔形吻 + 歪尾两叶 + 背鳍/胸鳍/腹鳍
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    float y = (float)by;
+    for (int bx = -range; bx <= range; bx++) {
+      float xr = (float)bx * (float)dir;
+      uint8_t reg = 0;
+      float ex = (xr + 0.05f * A) / (0.78f * A);
+      float ey = y / B;
+      if (ex * ex + ey * ey <= 1.0f) {
+        reg = 1;
+      } else if (xr >= 0.50f * A && xr <= 1.48f * A) {
+        float t = (xr - 0.50f * A) / (0.98f * A);
+        float yc = -0.45f * B * t;
+        float hh = B * (0.80f - 0.55f * t);
+        if (fabsf(y - yc) <= hh) reg = 1;
+      }
+      if (reg == 0) {
+        if (inTri(xr, y, -0.55f * A, -0.30f * A, -1.55f * A, -0.72f * A, -0.50f * A, 0.15f * A)) {
+          reg = 2;  // 尾鳍上叶（细长上翘）
+        } else if (inTri(xr, y, -0.52f * A, 0.10f * A, -1.30f * A, 0.40f * A, -0.55f * A, 0.45f * A)) {
+          reg = 2;  // 尾鳍下叶（短小）
+        } else if (inTri(xr, y, -0.82f * A, -0.80f * B, -0.70f * A, -2.30f * B, -0.38f * A, -0.75f * B)) {
+          reg = 3;  // 背鳍（靠近尾部）
+        } else if (inTri(xr, y, 0.35f * A, 0.55f * B, -0.14f * A, 2.50f * B, -0.10f * A, 0.50f * B)) {
+          reg = 3;  // 大胸鳍
+        } else if (inTri(xr, y, -0.60f * A, 0.75f * B, -0.45f * A, 2.00f * B, -0.30f * A, 0.80f * B)) {
+          reg = 3;  // 腹鳍
+        }
+      }
+      if (reg) s_fishGrid[rowIdx + bx] = (int8_t)reg;
+    }
+  }
+
+  // 统计每列鱼身（含吻部）上下边界，右侧再做两条短须
+  for (int bx = -range; bx <= range; bx++) {
+    int t = -1, b = -1;
+    for (int by = -range; by <= range; by++) {
+      if (s_fishGrid[(by + off) * FISH_GRID_W + off + bx] == 1) {
+        if (t < 0) t = by;
+        b = by;
+      }
+    }
+    s_colTop[off + bx] = (int8_t)t;
+    s_colBot[off + bx] = (int8_t)b;
+  }
+  const int barbelCols[2] = {iround(1.02f * A), iround(1.22f * A)};
+  for (int k = 0; k < 2; k++) {
+    int bx = barbelCols[k] * dir;
+    if (bx < -range || bx > range) continue;
+    int b = s_colBot[off + bx];
+    if (b >= 0 && b + 1 <= range) {
+      int idx = (b + 1 + off) * FISH_GRID_W + off + bx;
+      if (s_fishGrid[idx] == 0) s_fishGrid[idx] = 3;
+    }
+  }
+
+  // 渲染：描边 + 骨板 + 背暗腹浅鱼身 + 暖灰尾鳍/鳍片
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    for (int bx = -range; bx <= range; bx++) {
+      int idx = rowIdx + bx;
+      uint8_t reg = (uint8_t)s_fishGrid[idx];
+      if (reg == 0) continue;
+      bool edge = (s_fishGrid[idx - 1] == 0) || (s_fishGrid[idx + 1] == 0) ||
+                  (s_fishGrid[idx - FISH_GRID_W] == 0) || (s_fishGrid[idx + FISH_GRID_W] == 0);
+      int px, py;
+      place(bx, by, px, py);
+      int key = bx * dir + 256;
+      uint16_t raw;
+      if (edge) {
+        raw = ((key + by) & 3) == 0 ? rawOutLight : rawOutMain;
+      } else if (reg == 1) {
+        int ty = s_colTop[off + bx], bot = s_colBot[off + bx];
+        float mid = (ty + bot) * 0.5f;
+        float half = (bot - ty) * 0.5f;
+        if (half < 1.0f) half = 1.0f;
+        float ey = ((float)by - mid) / half;
+        float xrB = (float)(bx * dir);
+        bool scuteZone = (xrB >= -0.84f * A && xrB <= 0.52f * A);
+        if (scuteZone && by == ty + 1 && (key & 1) == 0) {
+          raw = rawScuteD;
+        } else if (scuteZone && by == iround(mid) && by > ty + 1 && by < bot && (key & 1) == 0) {
+          raw = rawScuteL;
+        } else if (scuteZone && by == bot - 1 && by > ty + 1 && by < iround(mid) && (key % 3) == 0) {
+          raw = rawScuteV;
+        } else {
+          if (ey < -0.28f) raw = rawBodyTop;
+          else if (ey > 0.42f) raw = rawBodyBelly;
+          else raw = rawBodyMid;
+          if ((key % 4) == 1 && fabsf(ey) < 0.72f) raw = rawBodyBand;
+        }
+      } else if (reg == 2) {
+        raw = ((key + by) % 3) == 0 ? rawTailA : rawTailB;
+      } else {
+        raw = ((key + by) & 1) == 0 ? rawFinA : rawFinB;
+      }
+      putBlockRaw(px, py, raw);
+    }
+  }
+
+  // 眼睛：靠近吻基部，2x2 白色眼白 + 深色瞳孔
+  int eBase = iround(A * 0.55f) * dir;
+  int eyeBy = iround(-B * 0.35f);
+  int ex[4], ey2[4];
+  place(eBase, eyeBy, ex[0], ey2[0]);
+  place(eBase + dir, eyeBy, ex[1], ey2[1]);
+  place(eBase, eyeBy + 1, ex[2], ey2[2]);
+  place(eBase + dir, eyeBy + 1, ex[3], ey2[3]);
+  putBlockRaw(ex[0], ey2[0], rawWhite);
+  putBlockRaw(ex[1], ey2[1], rawWhite);
+  putBlockRaw(ex[2], ey2[2], rawWhite);
+  putBlockRaw(ex[3], ey2[3], rawPupil);
+}
+
+/**
+ * 绘制小丑鱼（固定橙底白环纹配色）：圆润椭圆鱼身、三条带深色边的白环纹、
+ * 扇形圆尾、圆顶背鳍与小腹鳍
+ * 区域网格：1 鱼身，2 尾鳍，3 鳍
+ */
+static void drawClown(const Fish& f) {
+  const int BLK = 2;
+  float sx = f.scaleX;
+  int dir = (sx >= 0.0f) ? 1 : -1;
+  float widthScale = fabsf(sx);
+  if (widthScale < 0.12f) widthScale = 0.12f;
+  float cx = f.x;
+  float cy = f.y + sinf(f.phase) * 0.7f;
+  float cosP = cosf(f.pitch), sinP = sinf(f.pitch);
+
+  float A = f.size / (2.0f * BLK);
+  if (A < 4.0f) A = 4.0f;
+  float B = A * 0.52f;
+  if (B < 2.0f) B = 2.0f;
+
+  static const uint16_t rawOutMain = SWAP565(RGB565(255, 227, 176));
+  static const uint16_t rawOutLight = SWAP565(RGB565(255, 248, 230));
+  static const uint16_t rawBodyTop = SWAP565(RGB565(255, 122, 31));
+  static const uint16_t rawBodyMid = SWAP565(RGB565(255, 140, 42));
+  static const uint16_t rawBodyBelly = SWAP565(RGB565(255, 178, 92));
+  static const uint16_t rawBodyStripe = SWAP565(RGB565(255, 157, 60));
+  static const uint16_t rawBandWhite = SWAP565(RGB565(247, 243, 230));
+  static const uint16_t rawBandBorder = SWAP565(RGB565(42, 26, 18));
+  static const uint16_t rawTailA = SWAP565(RGB565(224, 106, 28));
+  static const uint16_t rawTailB = SWAP565(RGB565(255, 143, 51));
+  static const uint16_t rawFinA = SWAP565(RGB565(217, 95, 24));
+  static const uint16_t rawFinB = SWAP565(RGB565(255, 132, 38));
+  static const uint16_t rawWhite = SWAP565(RGB565(248, 251, 255));
+  static const uint16_t rawPupil = SWAP565(RGB565(10, 12, 20));
+
+  if (widthScale < 0.35f) {
+    uint16_t mainC = RGB565(255, 140, 42);
+    uint16_t lightC = RGB565(255, 248, 230);
+    uint16_t stripeC = RGB565(224, 106, 28);
+    drawFishTurnView(cx, cy, A, B, mainC, lightC, stripeC, f.wantDir < 0);
+    return;
+  }
+
+  auto place = [&](int bx, int by, int& px, int& py) {
+    float lx = (float)bx * BLK * widthScale;
+    float ly = (float)by * BLK;
+    px = iround(cx + lx * cosP - ly * sinP) & ~1;
+    py = iround(cy + lx * sinP + ly * cosP) & ~1;
+  };
+
+  int range = (int)ceilf(A * 2.10f) + 1;
+  if (range > 44) range = 44;
+  int off = range + 1;
+  int gsize = 2 * range + 3;
+  for (int gy = 0; gy < gsize; gy++) {
+    memset(&s_fishGrid[gy * FISH_GRID_W], 0, (size_t)gsize);
+  }
+
+  // 区域网格：椭圆鱼身 + 圆扇形尾鳍 + 背鳍 + 腹鳍
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    float y = (float)by;
+    for (int bx = -range; bx <= range; bx++) {
+      float xr = (float)bx * (float)dir;
+      uint8_t reg = 0;
+      float ex = xr / A;
+      float ey = y / B;
+      if (ex * ex + ey * ey <= 1.0f) {
+        reg = 1;
+      } else if (xr >= -2.05f * A && xr <= -0.80f * A) {
+        float u = (-xr - 0.80f * A) / (1.25f * A);
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        float halfH = A * (0.45f + 0.30f * (1.0f - fabsf(u * 2.0f - 1.0f)));
+        if (fabsf(y) <= halfH) reg = 2;
+      }
+      if (reg == 0 && xr > -0.74f * A && xr < 0.68f * A) {
+        float q = (xr - 0.02f * A) / (0.68f * A);
+        if (fabsf(q) < 1.0f) {
+          float extra = 0.42f * A * (1.0f - q * q);
+          if (y < -B * 0.55f && y >= -(B + extra)) reg = 3;  // 圆顶背鳍
+        }
+      }
+      if (reg == 0 && inTri(xr, y, -0.48f * A, 0.75f * B, -0.30f * A, 1.55f * B, -0.08f * A, 0.85f * B)) {
+        reg = 3;  // 腹鳍
+      }
+      if (reg) s_fishGrid[rowIdx + bx] = (int8_t)reg;
+    }
+  }
+
+  // 渲染：奶油色描边 + 三条带深色边的白环纹 + 橙色渐变鱼身
+  const float bandC[3] = {0.50f * A, -0.26f * A, -0.92f * A};
+  float hw = A * 0.13f;
+  if (hw < 0.55f) hw = 0.55f;
+  float hb = A * 0.24f;
+  if (hb < 1.05f) hb = 1.05f;
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    for (int bx = -range; bx <= range; bx++) {
+      int idx = rowIdx + bx;
+      uint8_t reg = (uint8_t)s_fishGrid[idx];
+      if (reg == 0) continue;
+      bool edge = (s_fishGrid[idx - 1] == 0) || (s_fishGrid[idx + 1] == 0) ||
+                  (s_fishGrid[idx - FISH_GRID_W] == 0) || (s_fishGrid[idx + FISH_GRID_W] == 0);
+      int px, py;
+      place(bx, by, px, py);
+      int key = bx * dir + 256;
+      uint16_t raw;
+      if (edge) {
+        raw = ((key + by) & 3) == 0 ? rawOutLight : rawOutMain;
+      } else if (reg == 1) {
+        float ey = (float)by / B;
+        float xb = (float)(bx * dir) + (float)by * 0.16f;
+        bool white = false, border = false;
+        for (int c = 0; c < 3; c++) {
+          float d = fabsf(xb - bandC[c]);
+          if (d <= hw) { white = true; break; }
+          if (d <= hb) border = true;
+        }
+        if (white) raw = rawBandWhite;
+        else if (border) raw = rawBandBorder;
+        else {
+          if (ey < -0.30f) raw = rawBodyTop;
+          else if (ey > 0.42f) raw = rawBodyBelly;
+          else raw = rawBodyMid;
+          if ((key % 5) == 0 && fabsf(ey) < 0.60f) raw = rawBodyStripe;
+        }
+      } else if (reg == 2) {
+        raw = ((key + by) % 3) == 0 ? rawTailA : rawTailB;
+      } else {
+        raw = ((key + by) & 1) == 0 ? rawFinA : rawFinB;
+      }
+      putBlockRaw(px, py, raw);
+    }
+  }
+
+  // 眼睛：位于头部白环纹前方
+  int eBase = iround(A * 0.76f) * dir;
+  int eyeBy = iround(-B * 0.32f);
+  int ex[4], ey2[4];
+  place(eBase, eyeBy, ex[0], ey2[0]);
+  place(eBase + dir, eyeBy, ex[1], ey2[1]);
+  place(eBase, eyeBy + 1, ex[2], ey2[2]);
+  place(eBase + dir, eyeBy + 1, ex[3], ey2[3]);
+  putBlockRaw(ex[0], ey2[0], rawWhite);
+  putBlockRaw(ex[1], ey2[1], rawWhite);
+  putBlockRaw(ex[2], ey2[2], rawWhite);
+  putBlockRaw(ex[3], ey2[3], rawPupil);
+}
+
+/**
+ * 绘制河豚（固定黄褐配色）：接近圆形的鼓胀鱼身、浅色腹部、背腹小刺、
+ * 小尾鳍与大眼小嘴；区域网格：1 鱼身，2 尾鳍，3 鳍，4 小刺
+ */
+static void drawPuffer(const Fish& f) {
+  const int BLK = 2;
+  float sx = f.scaleX;
+  int dir = (sx >= 0.0f) ? 1 : -1;
+  float widthScale = fabsf(sx);
+  if (widthScale < 0.12f) widthScale = 0.12f;
+  float cx = f.x;
+  float cy = f.y + sinf(f.phase) * 0.7f;
+  float cosP = cosf(f.pitch), sinP = sinf(f.pitch);
+
+  float A = f.size / (2.0f * BLK);
+  if (A < 4.0f) A = 4.0f;
+  float Rx = A * 0.92f;
+  float Ry = A * 0.84f;
+
+  static const uint16_t rawOutMain = SWAP565(RGB565(232, 210, 154));
+  static const uint16_t rawOutLight = SWAP565(RGB565(255, 246, 216));
+  static const uint16_t rawTop = SWAP565(RGB565(199, 165, 90));
+  static const uint16_t rawTopSpot = SWAP565(RGB565(125, 102, 54));
+  static const uint16_t rawMid = SWAP565(RGB565(181, 148, 78));
+  static const uint16_t rawMidSpot = SWAP565(RGB565(138, 112, 56));
+  static const uint16_t rawBelly = SWAP565(RGB565(236, 220, 178));
+  static const uint16_t rawBellyShade = SWAP565(RGB565(223, 205, 162));
+  static const uint16_t rawTailA = SWAP565(RGB565(169, 122, 52));
+  static const uint16_t rawTailB = SWAP565(RGB565(211, 160, 82));
+  static const uint16_t rawFinA = SWAP565(RGB565(201, 149, 70));
+  static const uint16_t rawFinB = SWAP565(RGB565(179, 136, 62));
+  static const uint16_t rawSpike = SWAP565(RGB565(248, 239, 214));
+  static const uint16_t rawWhite = SWAP565(RGB565(248, 251, 255));
+  static const uint16_t rawPupil = SWAP565(RGB565(10, 12, 20));
+  static const uint16_t rawMouth1 = SWAP565(RGB565(74, 58, 32));
+  static const uint16_t rawMouth2 = SWAP565(RGB565(44, 34, 19));
+
+  if (widthScale < 0.35f) {
+    uint16_t mainC = RGB565(197, 165, 90);
+    uint16_t lightC = RGB565(255, 246, 216);
+    uint16_t stripeC = RGB565(181, 148, 78);
+    drawFishTurnView(cx, cy, A, Ry, mainC, lightC, stripeC, f.wantDir < 0);
+    return;
+  }
+
+  auto place = [&](int bx, int by, int& px, int& py) {
+    float lx = (float)bx * BLK * widthScale;
+    float ly = (float)by * BLK;
+    px = iround(cx + lx * cosP - ly * sinP) & ~1;
+    py = iround(cy + lx * sinP + ly * cosP) & ~1;
+  };
+
+  int range = (int)ceilf(A * 1.62f) + 2;
+  if (range > 44) range = 44;
+  int off = range + 1;
+  int gsize = 2 * range + 3;
+  for (int gy = 0; gy < gsize; gy++) {
+    memset(&s_fishGrid[gy * FISH_GRID_W], 0, (size_t)gsize);
+  }
+
+  // 区域网格：圆形鱼身 + 小尾鳍 + 背鳍/臀鳍 + 体侧胸鳍
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    float y = (float)by;
+    for (int bx = -range; bx <= range; bx++) {
+      float xr = (float)bx * (float)dir;
+      uint8_t reg = 0;
+      float ex = xr / Rx;
+      float ey = y / Ry;
+      if (ex * ex + ey * ey <= 1.0f) {
+        reg = 1;
+        float px2 = (xr - 0.32f * Rx) / (0.26f * Rx);
+        float py2 = (y - 0.25f * Ry) / (0.42f * Ry);
+        if (px2 * px2 + py2 * py2 <= 1.0f) reg = 3;  // 体侧胸鳍
+      } else if (xr >= -1.65f * Rx && xr <= -0.80f * Rx) {
+        float u = (-xr - 0.80f * Rx) / (0.85f * Rx);
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        float halfH = Ry * (0.28f + 0.16f * (1.0f - fabsf(u * 2.0f - 1.0f)));
+        if (fabsf(y) <= halfH) reg = 2;
+      }
+      if (reg == 0) {
+        if (inTri(xr, y, -0.72f * Rx, -0.72f * Ry, -0.48f * Rx, -1.30f * Ry, -0.12f * Rx, -0.78f * Ry)) {
+          reg = 3;  // 背鳍
+        } else if (inTri(xr, y, -0.65f * Rx, 0.75f * Ry, -0.42f * Rx, 1.30f * Ry, -0.10f * Rx, 0.82f * Ry)) {
+          reg = 3;  // 臀鳍
+        }
+      }
+      if (reg) s_fishGrid[rowIdx + bx] = (int8_t)reg;
+    }
+  }
+
+  // 统计鱼身每列上下边界，挑若干列在背/腹外侧生成小刺（区域 4）
+  for (int bx = -range; bx <= range; bx++) {
+    int t = -1, b = -1;
+    for (int by = -range; by <= range; by++) {
+      if (s_fishGrid[(by + off) * FISH_GRID_W + off + bx] == 1) {
+        if (t < 0) t = by;
+        b = by;
+      }
+    }
+    s_colTop[off + bx] = (int8_t)t;
+    s_colBot[off + bx] = (int8_t)b;
+  }
+  static const float kSpikeTop[4] = {-0.62f, -0.22f, 0.18f, 0.58f};
+  static const float kSpikeBot[4] = {-0.42f, -0.02f, 0.38f, 0.72f};
+  for (int k = 0; k < 4; k++) {
+    int bxT = iround(kSpikeTop[k] * Rx) * dir;
+    if (bxT >= -range && bxT <= range) {
+      int t = s_colTop[off + bxT];
+      if (t > -range) {
+        int idx = (t - 1 + off) * FISH_GRID_W + off + bxT;
+        if (s_fishGrid[idx] == 0) s_fishGrid[idx] = 4;
+      }
+    }
+    int bxB = iround(kSpikeBot[k] * Rx) * dir;
+    if (bxB >= -range && bxB <= range) {
+      int b = s_colBot[off + bxB];
+      if (b >= 0 && b < range) {
+        int idx = (b + 1 + off) * FISH_GRID_W + off + bxB;
+        if (s_fishGrid[idx] == 0) s_fishGrid[idx] = 4;
+      }
+    }
+  }
+
+  // 渲染：暖奶油描边 + 背部黄褐/腹部浅米渐变与斑点 + 小刺
+  for (int by = -range; by <= range; by++) {
+    int rowIdx = (by + off) * FISH_GRID_W + off;
+    for (int bx = -range; bx <= range; bx++) {
+      int idx = rowIdx + bx;
+      uint8_t reg = (uint8_t)s_fishGrid[idx];
+      if (reg == 0) continue;
+      int px, py;
+      place(bx, by, px, py);
+      int key = bx * dir + 256;
+      uint16_t raw;
+      if (reg == 4) {
+        raw = rawSpike;
+      } else {
+        bool edge = (s_fishGrid[idx - 1] == 0) || (s_fishGrid[idx + 1] == 0) ||
+                    (s_fishGrid[idx - FISH_GRID_W] == 0) || (s_fishGrid[idx + FISH_GRID_W] == 0);
+        if (edge) {
+          raw = ((key + by) & 3) == 0 ? rawOutLight : rawOutMain;
+        } else if (reg == 1) {
+          float ey = (float)by / Ry;
+          if (ey < -0.18f) {
+            raw = ((key + 2 * by + 256) % 6) == 0 ? rawTopSpot : rawTop;
+          } else if (ey > 0.36f) {
+            raw = ((key + by + 256) % 4) == 0 ? rawBellyShade : rawBelly;
+          } else {
+            raw = ((key + 2 * by + 256) % 7) == 0 ? rawMidSpot : rawMid;
+          }
+        } else if (reg == 2) {
+          raw = ((key + by + 256) & 1) == 0 ? rawTailA : rawTailB;
+        } else {
+          raw = ((key + by + 256) & 1) == 0 ? rawFinA : rawFinB;
+        }
+      }
+      putBlockRaw(px, py, raw);
+    }
+  }
+
+  // 眼睛：2x2 白色眼白 + 深色瞳孔
+  int eBase = iround(0.52f * Rx) * dir;
+  int eyeBy = iround(-0.42f * Ry);
+  int ex[4], ey2[4];
+  place(eBase, eyeBy, ex[0], ey2[0]);
+  place(eBase + dir, eyeBy, ex[1], ey2[1]);
+  place(eBase, eyeBy + 1, ex[2], ey2[2]);
+  place(eBase + dir, eyeBy + 1, ex[3], ey2[3]);
+  putBlockRaw(ex[0], ey2[0], rawWhite);
+  putBlockRaw(ex[1], ey2[1], rawWhite);
+  putBlockRaw(ex[2], ey2[2], rawWhite);
+  putBlockRaw(ex[3], ey2[3], rawPupil);
+
+  // 小嘴：头部右下两个深色方块
+  int mouthX = iround(0.80f * Rx) * dir;
+  int mouthY = iround(0.18f * Ry);
+  int mx, my;
+  place(mouthX, mouthY, mx, my);
+  putBlockRaw(mx, my, rawMouth1);
+  place(mouthX + dir, mouthY, mx, my);
+  putBlockRaw(mx, my, rawMouth2);
+}
+
+/**
  * 绘制一条霓虹描边 + 半透明鱼身的像素鱼（性能优化版）：
  * 支持转身横向压缩动画、正视图/后视图切换、上下游动俯仰、尾巴行波摆动
  * 优化：先按行计算区域网格（预计算倒数避免除法），再用网格判断轮廓
  */
 static void drawFish(const Fish& f) {
+  // 新鱼种使用各自的固定配色造型分支，原有两种仍沿用色相绑定造型
+  if (f.species == FISH_STURGEON) { drawSturgeon(f); return; }
+  if (f.species == FISH_CLOWN) { drawClown(f); return; }
+  if (f.species == FISH_PUFFER) { drawPuffer(f); return; }
+
   const int BLK = 2;
   float sx = f.scaleX;
   int dir = (sx >= 0.0f) ? 1 : -1;        // 当前朝向（转身经过 0 时翻转）

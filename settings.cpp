@@ -1,5 +1,6 @@
 // ================= 持久化设置实现 =================
 #include "settings.h"
+#include "fish.h"
 #include <Preferences.h>
 
 static const char* kNamespace = "aqua";
@@ -18,7 +19,9 @@ void settingsDefaults() {
   settings.waterMonitor = true;
   settings.autoCull = false;
   settings.predationProb = 65;
-  settings.fishCount = 4;
+  settings.fishCount = 8;
+  // 默认只勾选原有两种鱼，保持旧版行为
+  settings.speciesMask = (1u << FISH_NEON) | (1u << FISH_ANGEL);
   settings.autoBreed = true;
   settings.hatchTime = 60;
   settings.brightness = 80;
@@ -47,6 +50,11 @@ void settingsClamp() {
   if (settings.predationProb > 100) settings.predationProb = 100;
   if (settings.fishCount < 3) settings.fishCount = 3;
   if (settings.fishCount > 6) settings.fishCount = 6;
+  // 鱼种位掩码只保留有效位，且至少勾选一种（全 0 时恢复默认的原有两种）
+  settings.speciesMask &= FISH_SPECIES_MASK_ALL;
+  if (settings.speciesMask == 0) {
+    settings.speciesMask = (1u << FISH_NEON) | (1u << FISH_ANGEL);
+  }
   if (settings.hatchTime < 20) settings.hatchTime = 20;
   if (settings.hatchTime > 300) settings.hatchTime = 300;
   if (settings.brightness < 10) settings.brightness = 10;
@@ -91,6 +99,7 @@ void settingsLoad() {
   settings.autoCull = prefs.getBool("cull", settings.autoCull);
   settings.predationProb = prefs.getUChar("pred", settings.predationProb);
   settings.fishCount = prefs.getUChar("fnum", settings.fishCount);
+  settings.speciesMask = prefs.getUChar("spsm", settings.speciesMask);
   settings.autoBreed = prefs.getBool("abreed", settings.autoBreed);
   settings.hatchTime = prefs.getUShort("hatch", settings.hatchTime);
   settings.brightness = prefs.getUChar("bl", settings.brightness);
@@ -123,6 +132,7 @@ void settingsSave() {
   prefs.putBool("cull", settings.autoCull);
   prefs.putUChar("pred", settings.predationProb);
   prefs.putUChar("fnum", settings.fishCount);
+  prefs.putUChar("spsm", settings.speciesMask);
   prefs.putBool("abreed", settings.autoBreed);
   prefs.putUShort("hatch", settings.hatchTime);
   prefs.putUChar("bl", settings.brightness);

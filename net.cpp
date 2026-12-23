@@ -58,6 +58,7 @@ static String buildStateJson() {
   s["autoCull"] = settings.autoCull;
   s["predationProb"] = settings.predationProb;
   s["fishCount"] = settings.fishCount;
+  s["speciesMask"] = settings.speciesMask;
   s["autoBreed"] = settings.autoBreed;
   s["hatchTime"] = settings.hatchTime;
   s["brightness"] = settings.brightness;
@@ -105,6 +106,7 @@ static String buildStateJson() {
   for (uint8_t i = 0; i < n; i++) {
     JsonObject f = fa.add<JsonObject>();
     f["id"] = briefs[i].id;
+    f["species"] = briefs[i].species;
     f["stage"] = briefs[i].stage;
     f["len"] = briefs[i].lenPx;
     f["fullness"] = briefs[i].fullness;
@@ -164,6 +166,7 @@ static void handlePostSettings() {
   if (o["autoCull"].is<bool>()) settings.autoCull = o["autoCull"].as<bool>();
   if (o["predationProb"].is<int>()) settings.predationProb = (uint8_t)o["predationProb"].as<int>();
   if (o["fishCount"].is<int>()) settings.fishCount = (uint8_t)o["fishCount"].as<int>();
+  if (o["speciesMask"].is<int>()) settings.speciesMask = (uint8_t)o["speciesMask"].as<int>();
   if (o["autoBreed"].is<bool>()) settings.autoBreed = o["autoBreed"].as<bool>();
   if (o["hatchTime"].is<int>()) settings.hatchTime = (uint16_t)o["hatchTime"].as<int>();
   if (o["brightness"].is<int>()) settings.brightness = (uint8_t)o["brightness"].as<int>();
@@ -212,7 +215,7 @@ static void handlePostAction() {
     bool ok = doBreedNow();
     s_server.send(200, "application/json; charset=utf-8",
                   ok ? "{\"ok\":true,\"msg\":\"已产下鱼卵\"}"
-                     : "{\"ok\":false,\"msg\":\"暂不能产卵：需要成年鱼且鱼群未满\"}");
+                     : "{\"ok\":false,\"msg\":\"暂不能产卵：需要成年非中华鲟鱼且鱼群未满\"}");
   } else if (act == "launchFirework") {
     forceLaunchFirework();
     s_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");

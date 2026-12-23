@@ -5,9 +5,23 @@
 
 #include <Arduino.h>
 
+// 鱼种编号：鱼种决定造型与配色，与网页鱼种多选位掩码的 bit 位一一对应
+enum FishSpecies : uint8_t {
+  FISH_NEON = 0,        // 普通霓虹鱼（原有：椭圆鱼身 + 分叉尾，色相随机且不落在天使鱼区间）
+  FISH_ANGEL = 1,       // 天使鱼（原有：高身长鳍，绑定橙色系色相）
+  FISH_STURGEON = 2,    // 中华鲟（固定灰橄榄配色，全场最多 1 条）
+  FISH_CLOWN = 3,       // 小丑鱼（固定橙底白环纹配色）
+  FISH_PUFFER = 4,      // 河豚（固定黄褐圆身带刺配色）
+  FISH_SPECIES_COUNT = 5
+};
+
+#define FISH_SPECIES_MASK_ALL 0x1Fu   // 全部鱼种位掩码
+#define MAX_STURGEON 1                // 中华鲟全场数量上限
+
 // 网页「鱼群盘点」使用的简要信息
 struct FishBrief {
   uint16_t id;       // 鱼的编号
+  uint8_t species;   // 鱼种（FishSpecies）
   uint8_t stage;     // 0 幼鱼 / 1 成长 / 2 成年
   uint8_t lenPx;     // 当前体长（像素）
   uint8_t fullness;  // 饱食度 0~100
