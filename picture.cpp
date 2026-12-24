@@ -229,6 +229,11 @@ PictureMeta pictureGetMeta() {
 }
 
 /**
+ * 当前图片是否为 GIF 动画（无图片或静态图返回 false）
+ */
+bool pictureIsAnimated() { return s_hasImage && s_isAnimated; }
+
+/**
  * 顺序写入 flash：从当前 s_written 偏移开始写
  */
 static bool writeBlock(const uint8_t* data, size_t len) {

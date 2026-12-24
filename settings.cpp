@@ -20,7 +20,7 @@ void settingsDefaults() {
   settings.autoCull = false;
   settings.predationProb = 65;
   settings.fishCount = 8;
-  settings.fishLimit = 8;  // 鱼群总数上限默认 8 条（可调 6~12）
+  settings.fishLimit = 8;  // 鱼群总数上限默认 8 条（可调 6~10）
   // 默认勾选两种普通鱼，彩蛋鱼开关默认关闭
   settings.speciesMask = (1u << FISH_NEON) | (1u << FISH_ANGEL);
   settings.autoBreed = true;
@@ -48,7 +48,7 @@ void settingsClamp() {
   if (settings.growthSpeed < 1) settings.growthSpeed = 1;
   if (settings.growthSpeed > 10) settings.growthSpeed = 10;
   if (settings.maxSize < 1) settings.maxSize = 1;
-  if (settings.maxSize > 10) settings.maxSize = 10;
+  if (settings.maxSize > 8) settings.maxSize = 8;
   if (settings.predationProb > 100) settings.predationProb = 100;
   if (settings.fishLimit < 6) settings.fishLimit = 6;
   if (settings.fishLimit > MAX_FISH) settings.fishLimit = MAX_FISH;

@@ -20,6 +20,7 @@ struct Particle {
   float gravity;    // 重力加速度
   float drag;       // 空气阻力系数（每秒）
   uint16_t color;   // 颜色
+  uint8_t big;      // 是否属于大烟花（绘制时用更大的亮块，效果更醒目）
 };
 
 // 烟花弹（升空阶段）
@@ -215,10 +216,13 @@ static void burstClassic(float cx, float cy, uint16_t baseHue) {
 
 /**
  * 常规大烟花爆裂：双层结构，外圈范围大、重力小阻力小，炸开后下落持续时间更长
+ * 大烟花炸开固定为黄色系（外圈金黄 + 内圈亮黄白），升空尾焰颜色仍随机
  */
 static void burstClassicBig(float cx, float cy, uint16_t baseHue) {
+  (void)baseHue;
   const int N = 92;
-  uint16_t hue2 = normHue((int)baseHue + 60);
+  const uint16_t kOuterA = 48;  // 金黄
+  const uint16_t kOuterB = 55;  // 暖黄
   for (int i = 0; i < N; i++) {
     Particle* p = allocParticle();
     if (p == nullptr) break;
@@ -233,13 +237,14 @@ static void burstClassicBig(float cx, float cy, uint16_t baseHue) {
     p->gravity = outer ? 40.0f : 62.0f;
     p->drag = outer ? 1.05f : 1.25f;
     p->life = p->maxLife = outer ? frand(2.6f, 3.8f) : frand(1.6f, 2.4f);
+    p->big = 1;
     uint16_t h;
     if (outer) {
-      h = (i & 1) ? hue2 : baseHue;
+      h = (i & 1) ? kOuterB : kOuterA;
     } else {
-      h = (i & 1) ? 42 : hue2;  // 内圈用金色与辅色填充
+      h = (i & 1) ? 50 : kOuterB;  // 内圈用亮黄与暖黄填充
     }
-    p->color = hsv565(normHue((int)h + (int)random(-14, 15)), 190, 255);
+    p->color = hsv565(normHue((int)h + (int)random(-10, 11)), 210, 255);
   }
 }
 
@@ -537,6 +542,15 @@ void fireworksRender(uint32_t nowMs) {
 
     gfxLine((int)p.px, (int)p.py, xi, yi, dim565(p.color, (uint8_t)(fade * 0.60f)));
     gfxPixel(xi, yi, c);
-    if (p.life > p.maxLife * 0.5f) gfxPixel(xi + 1, yi, c);
+    if (p.life > p.maxLife * 0.5f) {
+      if (p.big) {
+        // 大烟花亮头用 2x2 像素块，黄色效果更醒目
+        gfxPixel(xi + 1, yi, c);
+        gfxPixel(xi, yi + 1, c);
+        gfxPixel(xi + 1, yi + 1, c);
+      } else {
+        gfxPixel(xi + 1, yi, c);
+      }
+    }
   }
 }

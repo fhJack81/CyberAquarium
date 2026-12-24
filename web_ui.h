@@ -262,7 +262,7 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
         <div class="row"><label>每次震动投食量</label><input type="range" data-key="feedAmount" min="1" max="8" step="1"><span class="val" id="v_feedAmount">3</span></div>
         <div class="row"><label>震动灵敏度</label><input type="range" data-key="tapSensitivity" min="1" max="10" step="1"><span class="val" id="v_tapSensitivity">5</span></div>
         <div class="row"><label>生长速度</label><input type="range" data-key="growthSpeed" min="1" max="10" step="1"><span class="val" id="v_growthSpeed">5</span></div>
-        <div class="row"><label>体型上限</label><input type="range" data-key="maxSize" min="1" max="10" step="1"><span class="val" id="v_maxSize">6</span></div>
+        <div class="row"><label>体型上限</label><input type="range" data-key="maxSize" min="1" max="8" step="1"><span class="val" id="v_maxSize">6</span></div>
         <div class="hint">轻敲棱镜顶部或晃动鱼缸即可投食；没反应调高灵敏度，撒太多调低投食量。</div>
       </section>
 
@@ -282,9 +282,9 @@ footer{text-align:center;color:#94a3b8;font-size:12px;padding:0 16px 32px}
       <section class="card wide">
         <h2>鱼群与鱼种</h2>
         <div class="row"><label>捕食概率（抢食积极程度）</label><input type="range" data-key="predationProb" min="0" max="100" step="5"><span class="val" id="v_predationProb">65%</span></div>
-        <div class="row"><label>鱼群总数上限（6~12 条）</label><input type="range" data-key="fishLimit" min="6" max="12" step="1"><span class="val" id="v_fishLimit">8</span></div>
-        <div class="row"><label>鱼的数量（3 条 ~ 上限）</label><input type="range" data-key="fishCount" min="3" max="12" step="1"><span class="val" id="v_fishCount">8</span></div>
-        <div class="hint">总数上限 6~12 条（默认 8，含鱼卵），调小会立即移除超出的鱼；调整数量会立即增减鱼群。</div>
+        <div class="row"><label>鱼群总数上限（6~10 条）</label><input type="range" data-key="fishLimit" min="6" max="10" step="1"><span class="val" id="v_fishLimit">8</span></div>
+        <div class="row"><label>鱼的数量（3 条 ~ 上限）</label><input type="range" data-key="fishCount" min="3" max="10" step="1"><span class="val" id="v_fishCount">8</span></div>
+        <div class="hint">总数上限 6~10 条（默认 8，含鱼卵），调小会立即移除超出的鱼；调整数量会立即增减鱼群。</div>
         <div class="sub-block">
           <div class="sub-title">普通鱼种</div>
           <div class="sp-list" id="spList">

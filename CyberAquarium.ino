@@ -5,12 +5,30 @@
 //       网页控制台（配网热点 120 秒）；画面方向/位置/背光调节；设置自动保存。
 
 #include <esp_random.h>
+#include <esp_system.h>
 #include "app.h"
 #include "display.h"
 #include "settings.h"
 #include "button.h"
 #include "motion.h"
 #include "net.h"
+
+/**
+ * 把 ESP 复位原因转换为可读文本，便于通过串口区分断电/欠压复位与程序崩溃
+ */
+static const char* resetReasonText(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "POWERON";
+    case ESP_RST_BROWNOUT: return "BROWNOUT(欠压)";
+    case ESP_RST_TASK_WDT: return "TASK_WDT";
+    case ESP_RST_INT_WDT: return "INT_WDT";
+    case ESP_RST_WDT: return "WDT";
+    case ESP_RST_PANIC: return "PANIC";
+    case ESP_RST_SW: return "SOFTWARE";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    default: return "UNKNOWN";
+  }
+}
 
 /**
  * 上电初始化：读取设置 -> 初始化屏幕与各模块
@@ -20,6 +38,8 @@ void setup() {
   delay(150);
   Serial.println();
   Serial.println("=== CyberAquarium boot ===");
+  Serial.printf("reset=%s minHeap=%u\n", resetReasonText(esp_reset_reason()),
+                ESP.getMinFreeHeap());
   Serial.printf("chip=%s cpu=%uMHz flash=%uKB heap=%u\n", ESP.getChipModel(),
                 getCpuFrequencyMhz(), ESP.getFlashChipSize() / 1024, ESP.getFreeHeap());
 

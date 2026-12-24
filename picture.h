@@ -46,6 +46,11 @@ uint32_t picturePartitionSize();
 PictureMeta pictureGetMeta();
 
 /**
+ * 当前图片是否为 GIF 动画（无图片或静态图返回 false）
+ */
+bool pictureIsAnimated();
+
+/**
  * 开始上传：擦除从分区起始到 totalBytes 上扇区对齐处的全部 flash，
  * 后续 pictureUploadWrite 从偏移 0 开始顺序写入。
  * 静态图上传时传 totalBytes = PIC_HDR_SIZE + PIC_STATIC_BYTES；

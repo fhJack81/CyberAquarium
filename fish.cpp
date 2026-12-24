@@ -16,11 +16,12 @@
 #define BREED_INTERVAL_SEC 90.0f // 自动繁殖间隔（秒）
 #define BONUS_HATCH_CHANCE 20    // 普通鱼卵成为彩蛋鱼卵的概率（20%）
 #define STURGEON_INIT_SCALE 1.2f // 中华鲟初始体型放大系数（比其他鱼稍大一点）
-#define JACKPOT_DURATION 3.2f    // 彩蛋鱼中奖动画时长（秒）
+#define JACKPOT_DURATION 2.0f    // 彩蛋鱼中奖动画时长（秒）
 
-// ---- 水母（方案 A：独立环境生物，不占鱼群名额、不参与抢食/繁殖）----
-#define MAX_JELLYFISH 1          // 每次只出现 1 只
-#define JELLY_OFF_X 28.0f        // 入屏/出屏时伞盖中心在屏幕外的水平距离（px）
+// ---- 水母（独立环境生物，不占鱼群名额、不参与抢食/繁殖）----
+#define MAX_JELLYFISH 1          // 画面中常驻 1 只
+#define JELLY_MIN_X 28.0f        // 左侧活动边界（伞盖中心最小 X）
+#define JELLY_MAX_X (SCREEN_W - 28.0f) // 右侧活动边界（伞盖中心最大 X）
 #define JELLY_TOP_Y 58.0f        // 靠近水面时停止向上喷水推进
 #define JELLY_BOTTOM_Y 172.0f    // 靠近沙底时停止继续下沉
 #define JELLY_GRID_W 36          // 水母紧凑包围盒网格宽（格，含 1 格留白边界）
@@ -99,7 +100,6 @@ struct Jellyfish {
   float scale;         // 体型缩放（绘制时再乘 0.6）
 };
 static Jellyfish s_jelly[MAX_JELLYFISH];
-static float s_jellyNextSpawn = 8.0f;  // 距离下一次水母出现的时间（秒）
 
 static float s_water = 100.0f;   // 水质 0~100
 static float s_time = 0.0f;      // 场景累计时间
@@ -115,6 +115,7 @@ static float s_jackpotTime = 0.0f;
 // 水草预计算相关（在 fishInit 中构建一次，渲染时不再做 sinf 与随机数计算）
 static void initSinLut();
 static void buildPlants();
+static void spawnJelly();
 
 // 区间随机浮点数
 static inline float frand(float lo, float hi) {
@@ -134,9 +135,9 @@ static inline uint16_t normHue(int h) {
 }
 
 /**
- * 当前体型上限（像素）：maxSize 1~10 -> 约 17~32 像素（较之前再减半）
+ * 当前体型上限（像素）：maxSize 1~8 -> 约 16~28 像素
  */
-uint8_t fishMaxBodyPx() { return (uint8_t)(FISH_MIN_BODY + settings.maxSize * (5.0f / 3.0f)); }
+uint8_t fishMaxBodyPx() { return (uint8_t)(FISH_MIN_BODY + settings.maxSize * (13.0f / 8.0f)); }
 
 /**
  * 初始化一个气泡
@@ -325,7 +326,7 @@ void fishInit() {
   memset(s_pellets, 0, sizeof(s_pellets));
   memset(s_eggs, 0, sizeof(s_eggs));
   memset(s_jelly, 0, sizeof(s_jelly));
-  s_jellyNextSpawn = frand(8.0f, 20.0f);  // 重置后过一会儿再偶尔出现水母
+  spawnJelly();  // 水母常驻画面中，固定冰蓝色
   s_water = 100.0f;
   s_time = 0.0f;
   s_breedTimer = 0.0f;
@@ -568,22 +569,21 @@ static void steerTo(Fish& f, float desVx, float desVy, float dt, float responsiv
 }
 
 /**
- * 生成一只水母：头朝上，从屏幕左右边缘外随水流漂入，颜色冰蓝/紫粉随机
+ * 初始化水母：常驻画面中，固定冰蓝色，在鱼缸内缓慢漂游
  */
 static void spawnJelly() {
   memset(s_jelly, 0, sizeof(s_jelly));
   Jellyfish& j = s_jelly[0];
   j.active = true;
-  j.color = (uint8_t)random(0, 2);
-  bool fromLeft = (random(0, 2) == 0);
-  j.x = fromLeft ? -JELLY_OFF_X : (float)SCREEN_W + JELLY_OFF_X;
+  j.color = 0;  // 固定冰蓝发光
+  j.x = frand(72.0f, SCREEN_W - 72.0f);
   j.y = frand(92.0f, 150.0f);
   j.tiltPhase = frand(0.0f, 6.28f);
   j.driftPhase = frand(0.0f, 6.28f);
   j.vdriftPhase = frand(0.0f, 6.28f);
-  // 横向漂移方向固定指向对侧，缓慢穿过鱼缸
-  j.driftSpeed = (fromLeft ? 1.0f : -1.0f) * frand(3.5f, 5.2f);
-  j.verticalDrift = frand(1.8f, 2.8f);  // 纵向水流起伏，避免进出时保持同一高度
+  bool toRight = (random(0, 2) == 0);
+  j.driftSpeed = (toRight ? 1.0f : -1.0f) * frand(3.5f, 5.2f);
+  j.verticalDrift = frand(1.8f, 2.8f);  // 纵向水流起伏
   j.sinkSpeed = frand(2.8f, 3.6f);      // 舒张时自然下沉
   j.thrustSpeed = frand(13.0f, 17.0f);  // 收缩喷水推进
   j.pulsePhase = frand(0.0f, 6.28f);
@@ -593,16 +593,11 @@ static void spawnJelly() {
 }
 
 /**
- * 推进水母模拟：头始终朝上不低头；可斜向游动
- * 横向靠被动漂流，下沉靠自然重力，向上靠伞盖节律收缩喷水；进出时高度随水流自然变化
+ * 推进水母模拟：头始终朝上不低头；可斜向游动，常驻画面不消失
+ * 横向靠被动漂流，下沉靠自然重力，向上靠伞盖节律收缩喷水；到达左右边界后缓慢折返
  */
 static void updateJellyfish(float dt) {
-  if (!s_jelly[0].active) {
-    s_jellyNextSpawn -= dt;
-    if (s_jellyNextSpawn <= 0.0f) spawnJelly();
-    return;
-  }
-
+  if (!s_jelly[0].active) spawnJelly();
   Jellyfish& j = s_jelly[0];
 
   // 伞盖收缩节律：快速收缩、缓慢舒张；立方使喷水峰值更短，多数时间处于舒张下沉/漂游
@@ -614,9 +609,13 @@ static void updateJellyfish(float dt) {
   // 倾斜：朝漂流方向一侧缓慢摆动（0~0.75 rad ≈ 0~43°），始终头朝上、不会头朝下
   j.tiltPhase += dt * 0.32f;
   float dirSign = (j.driftSpeed >= 0.0f) ? 1.0f : -1.0f;
-  j.tilt = dirSign * (0.35f + 0.40f * sinf(j.tiltPhase));
-  if (j.tilt > 0.80f) j.tilt = 0.80f;
-  if (j.tilt < -0.80f) j.tilt = -0.80f;
+  float targetTilt = dirSign * (0.35f + 0.40f * sinf(j.tiltPhase));
+  if (targetTilt > 0.80f) targetTilt = 0.80f;
+  if (targetTilt < -0.80f) targetTilt = -0.80f;
+  // 平滑转向，折返时伞盖不会瞬间跳变
+  float tk = dt * 1.6f;
+  if (tk > 1.0f) tk = 1.0f;
+  j.tilt += (targetTilt - j.tilt) * tk;
   float hx = sinf(j.tilt);
   float hy = -cosf(j.tilt);
 
@@ -640,10 +639,13 @@ static void updateJellyfish(float dt) {
   if (j.y < JELLY_TOP_Y - 14.0f) j.y = JELLY_TOP_Y - 14.0f;
   if (j.y > JELLY_BOTTOM_Y) j.y = JELLY_BOTTOM_Y;
 
-  // 横向漂出屏幕后消失，之后隔一段时间再偶尔出现
-  if (j.x < -JELLY_OFF_X || j.x > (float)SCREEN_W + JELLY_OFF_X) {
-    j.active = false;
-    s_jellyNextSpawn = frand(16.0f, 42.0f);
+  // 左右边界内折返，保持常驻画面中
+  if (j.x < JELLY_MIN_X) {
+    j.x = JELLY_MIN_X;
+    j.driftSpeed = fabsf(j.driftSpeed);
+  } else if (j.x > JELLY_MAX_X) {
+    j.x = JELLY_MAX_X;
+    j.driftSpeed = -fabsf(j.driftSpeed);
   }
 }
 
@@ -2585,12 +2587,13 @@ static void drawJellyfish(const Jellyfish& j) {
 }
 
 /**
- * 彩蛋鱼中奖动画：屏幕中央金色光芒 + 放大的彩蛋鱼 + 顶部 JACKPOT! 字样
- * 约 3.2 秒，只画几何线条/少量像素块和一个放大鱼图，开销较小
+ * 彩蛋鱼中奖动画：屏幕中央金色光芒 + 放大的彩蛋鱼 + 顶部 BONUS! 字样
+ * 约 2 秒，只画几何线条/少量像素块和一个放大鱼图，开销较小
  */
 static void drawJackpotOverlay() {
   if (!s_jackpotActive || fb == nullptr) return;
-  float t = s_jackpotTime;
+  // 内部节奏按原 3.2 秒设计，这里按比例压缩到 JACKPOT_DURATION（2 秒）
+  float t = s_jackpotTime * (3.2f / JACKPOT_DURATION);
   // 压暗强度：0.3s 渐入，2.6s 后渐出
   float dimF = 1.0f;
   if (t < 0.3f) dimF = t / 0.3f;
@@ -2602,13 +2605,15 @@ static void drawJackpotOverlay() {
   }
   const int cx = 120, cy = 116;
   const uint16_t gold = RGB565(255, 210, 80);
+  const float kGlow = 0.75f;  // 发光效果整体缩小 1/4（中间鱼大小不变）
   // 中心旋转光芒
   if (t > 0.15f && t < 2.9f) {
     uint16_t rayCol = dim565(gold, (uint8_t)(62.0f * dimF));
     float rot = t * 0.85f;
     for (int k = 0; k < 12; k++) {
       float a = rot + (float)k * 0.5235988f;
-      gfxLine(cx, cy, cx + (int)(cosf(a) * 78.0f), cy + (int)(sinf(a) * 78.0f), rayCol);
+      float R = 78.0f * kGlow;
+      gfxLine(cx, cy, cx + (int)(cosf(a) * R), cy + (int)(sinf(a) * R), rayCol);
     }
   }
   // 金环爆闪
@@ -2616,8 +2621,8 @@ static void drawJackpotOverlay() {
     float p = t / 0.55f;
     if (p > 1.0f) p = 1.0f;
     uint8_t s1 = (uint8_t)((1.0f - p) * 235.0f * dimF);
-    gfxCircle(cx, cy, 6 + (int)(p * 68.0f), dim565(gold, s1));
-    gfxCircle(cx, cy, 3 + (int)(p * 46.0f), dim565(RGB565(255, 245, 200), s1));
+    gfxCircle(cx, cy, 6 + (int)(p * 68.0f * kGlow), dim565(gold, s1));
+    gfxCircle(cx, cy, 3 + (int)(p * 46.0f * kGlow), dim565(RGB565(255, 245, 200), s1));
   }
   // 彩蛋鱼弹跳入场（居中，缩小版）
   if (t > 0.25f && t < 3.05f) {
@@ -2651,24 +2656,26 @@ static void drawJackpotOverlay() {
     if (av < 0.0f) av = 0.0f;
     uint16_t cols[3] = {RGB565(255, 231, 160), RGB565(255, 211, 77), RGB565(155, 232, 255)};
     for (int i = 0; i < 22; i++) {
-      int sx = 26 + (i * 71) % 190;
-      int sy = 42 + (i * 47) % 155;
+      int sx0 = 26 + (i * 71) % 190;
+      int sy0 = 42 + (i * 47) % 155;
+      int sx = cx + (int)((float)(sx0 - cx) * kGlow);
+      int sy = cy + (int)((float)(sy0 - cy) * kGlow);
       float tw = 0.45f + 0.55f * fabsf(sinf(t * 4.2f + (float)i * 1.7f));
       uint8_t sc = (uint8_t)(255.0f * av * tw * (0.5f + 0.5f * dimF));
-      int off = (int)(sinf(t * 2.0f + (float)i * 1.7f) * 3.0f);
+      int off = (int)(sinf(t * 2.0f + (float)i * 1.7f) * 3.0f * kGlow);
       int sz = (i % 4 == 0) ? 3 : 2;
       gfxFillRect(sx, sy + off, sz, sz, dim565(cols[i % 3], sc));
     }
   }
-  // 顶部 JACKPOT!（5x7 点阵字库，仅英文）
+  // 顶部 BONUS!（5x7 点阵字库，字号不变，位置整体下移）
   if (t > 0.4f && t < 3.0f) {
     float ta = 1.0f;
     if (t < 0.62f) ta = (t - 0.4f) / 0.22f;
     else if (t > 2.6f) ta = 1.0f - (t - 2.6f) / 0.35f;
     if (ta < 0.0f) ta = 0.0f;
     if (ta > 0.1f) {
-      drawTextCentered(cx + 1, 35, "JACKPOT!", 2, dim565(RGB565(90, 45, 0), (uint8_t)(240.0f * ta)));
-      drawTextCentered(cx, 34, "JACKPOT!", 2, dim565(RGB565(255, 211, 77), (uint8_t)(255.0f * ta)));
+      drawTextCentered(cx + 1, 51, "BONUS!", 2, dim565(RGB565(90, 45, 0), (uint8_t)(240.0f * ta)));
+      drawTextCentered(cx, 50, "BONUS!", 2, dim565(RGB565(255, 211, 77), (uint8_t)(255.0f * ta)));
     }
   }
   // 结尾渐暗淡出，避免鱼和文字突然消失

@@ -24,7 +24,8 @@ static int8_t s_picLastOffX = 0;       // 上次推屏时的 X 偏移
 static int8_t s_picLastOffY = 0;       // 上次推屏时的 Y 偏移
 
 #define CAROUSEL_MS 20000UL  // 自动轮播间隔 20 秒
-#define FRAME_MS_ANIM 40     // 鱼缸/烟花帧间隔（约 25fps）
+#define FRAME_MS_ANIM 45     // 鱼缸/烟花/GIF 动画帧间隔（约 22fps）
+#define FRAME_MS_STATIC 500  // 静态照片场景检查间隔（降低刷新频率，避免背景闪烁）
 
 /**
  * 在屏幕底部显示一条短提示
@@ -180,7 +181,10 @@ void appUpdate(uint32_t nowMs) {
  * 主循环渲染：按场景帧率绘制当前场景 + 叠加层，并推送到屏幕
  */
 void appRender(uint32_t nowMs) {
-  if (nowMs - s_lastRenderMs < FRAME_MS_ANIM) return;
+  // 静态照片与 GIF 分开处理：静态照片降低刷新频率，GIF 仍按动画帧率播放
+  uint32_t frameMs = FRAME_MS_ANIM;
+  if (settings.scene == 2 && !pictureIsAnimated()) frameMs = FRAME_MS_STATIC;
+  if (nowMs - s_lastRenderMs < frameMs) return;
   s_lastRenderMs = nowMs;
 
   switch (settings.scene) {

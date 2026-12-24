@@ -361,13 +361,18 @@ static void ensureServer() {
 
 /**
  * 重启 WebServer 监听（网络模式切换后调用，避免端口残留异常）
+ * WebServer::begin() 内部会先 close()，这里不再手动 stop()，避免重复关闭活动连接
  */
 static void restartServer() {
-  if (s_serverStarted) {
-    s_server.stop();
-    s_serverStarted = false;
-  }
+  s_serverStarted = false;
   ensureServer();
+}
+
+/**
+ * 降低 WiFi 发射功率：减小射频瞬时电流尖峰与长时间运行发热，降低弱供电下欠压重启概率
+ */
+static void applyWifiTxPower() {
+  WiFi.setTxPower(WIFI_POWER_11dBm);
 }
 
 /**
@@ -380,6 +385,7 @@ static void startStaConnect() {
   } else {
     WiFi.mode(WIFI_STA);
   }
+  applyWifiTxPower();
   WiFi.begin(s_wifiSsid.c_str(), s_wifiPass.c_str());
   s_staConnecting = true;
   s_staAttemptStartMs = millis();
@@ -409,6 +415,7 @@ static void startApWindow() {
   if (!s_apOn) {
     if (rt.staConnected || s_staConnecting) WiFi.mode(WIFI_AP_STA);
     else WiFi.mode(WIFI_AP);
+    applyWifiTxPower();
     WiFi.softAP(rt.apSsid, nullptr, 1, 0, 4);  // 开放热点，最多 4 台设备
     delay(80);
     IPAddress ip = WiFi.softAPIP();

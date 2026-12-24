@@ -4,8 +4,8 @@
 
 #include <Arduino.h>
 
-// 鱼群上限：ESP32-C3 无 PSRAM，RAM 与帧率都有限，硬性限制最多 12 条鱼
-#define MAX_FISH 12
+// 鱼群上限：ESP32-C3 无 PSRAM，RAM 与帧率都有限，硬性限制最多 10 条鱼
+#define MAX_FISH 10
 
 struct Settings {
   uint8_t scene;           // 当前场景：0 鱼缸 / 1 烟花 / 2 图片
@@ -13,7 +13,7 @@ struct Settings {
   uint8_t feedAmount;      // 每次震动投食量 1~8（颗）
   uint8_t tapSensitivity;  // 震动灵敏度 1~10（越大越灵敏）
   uint8_t growthSpeed;     // 生长速度 1~10
-  uint8_t maxSize;         // 体型上限 1~10
+  uint8_t maxSize;         // 体型上限 1~8
   bool waterMonitor;       // 水质监测开关（开启后水质约 4 天耗尽）
   bool autoCull;           // 自动淘汰开关（默认关闭）
   uint8_t predationProb;   // 捕食（抢食）概率 0~100 %
